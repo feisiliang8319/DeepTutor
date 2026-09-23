@@ -4,7 +4,59 @@ from __future__ import annotations
 
 from deeptutor.services.llm.provider_core.openai_responses import (
     adapt_chat_kwargs_to_responses,
+    convert_messages,
+    convert_tool_choice,
 )
+
+
+class TestResponseFormatTranslation:
+    """``responses.create`` has no ``response_format`` keyword; passing it made
+    the SDK raise TypeError and failed every JSON-mode call on GPT-5 models."""
+
+    def test_json_object_becomes_text_format(self) -> None:
+        result = adapt_chat_kwargs_to_responses(
+            {"response_format": {"type": "json_object"}, "temperature": 0.2}
+        )
+        assert result == {"text": {"format": {"type": "json_object"}}, "temperature": 0.2}
+        assert "response_format" not in result
+
+    def test_json_schema_is_flattened(self) -> None:
+        schema = {"type": "object", "properties": {"a": {"type": "string"}}}
+        result = adapt_chat_kwargs_to_responses(
+            {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "spine", "schema": schema, "strict": True},
+                }
+            }
+        )
+        assert result == {
+            "text": {
+                "format": {"type": "json_schema", "name": "spine", "schema": schema, "strict": True}
+            }
+        }
+
+    def test_unknown_shape_is_dropped_not_passed_through(self) -> None:
+        result = adapt_chat_kwargs_to_responses({"response_format": "json"})
+        assert result == {}
+
+    def test_existing_text_options_are_kept(self) -> None:
+        result = adapt_chat_kwargs_to_responses(
+            {"response_format": {"type": "json_object"}, "text": {"verbosity": "low"}}
+        )
+        assert result == {"text": {"verbosity": "low", "format": {"type": "json_object"}}}
+
+    def test_sdk_accepts_translated_kwargs(self) -> None:
+        # Bind against the real SDK signature: the original bug was a TypeError
+        # raised by the SDK before any HTTP request, so this needs no network.
+        import inspect
+
+        from openai.resources.responses import AsyncResponses
+
+        params = inspect.signature(AsyncResponses.create).parameters
+        result = adapt_chat_kwargs_to_responses({"response_format": {"type": "json_object"}})
+        assert "response_format" not in params
+        assert set(result) <= set(params)
 
 
 class TestAdaptChatKwargsToResponses:
@@ -52,3 +104,65 @@ class TestAdaptChatKwargsToResponses:
         source = {"max_completion_tokens": 8192, "temperature": 0.2}
         adapt_chat_kwargs_to_responses(source)
         assert source == {"max_completion_tokens": 8192, "temperature": 0.2}
+
+
+class TestConvertMessages:
+    def test_replays_persisted_native_output_items(self) -> None:
+        native_items = [
+            {
+                "type": "reasoning",
+                "id": "rs_1",
+                "content": [{"type": "reasoning_text", "text": "Need to inspect the MCP status."}],
+                "summary": [],
+            },
+            {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "previous answer"}],
+            },
+        ]
+
+        _instructions, input_items = convert_messages(
+            [
+                {
+                    "role": "assistant",
+                    "content": "previous answer",
+                    "_provider_response_state": {"responses_output_items": native_items},
+                }
+            ]
+        )
+
+        assert input_items == native_items
+
+
+class TestConvertToolChoice:
+    """The two endpoints name a forced tool differently.
+
+    Ask Questions forces ``ask_user`` on its first round. Sent in the Chat
+    Completions shape, a Responses endpoint rejects the whole request with
+    "tool_choice: missing field `name`", so the capability failed before the
+    model was ever called.
+    """
+
+    def test_lifts_the_nested_chat_completions_name_to_the_top_level(self) -> None:
+        assert convert_tool_choice({"type": "function", "function": {"name": "ask_user"}}) == {
+            "type": "function",
+            "name": "ask_user",
+        }
+
+    def test_a_choice_already_in_responses_shape_is_untouched(self) -> None:
+        choice = {"type": "function", "name": "ask_user"}
+        assert convert_tool_choice(choice) == choice
+
+    def test_mode_strings_and_none_pass_through(self) -> None:
+        assert convert_tool_choice("auto") == "auto"
+        assert convert_tool_choice("required") == "required"
+        assert convert_tool_choice(None) is None
+
+    def test_a_hosted_tool_choice_is_left_for_the_provider_to_validate(self) -> None:
+        assert convert_tool_choice({"type": "web_search"}) == {"type": "web_search"}
+
+    def test_a_function_choice_with_no_name_is_not_invented(self) -> None:
+        choice = {"type": "function", "function": {}}
+        assert convert_tool_choice(choice) == choice

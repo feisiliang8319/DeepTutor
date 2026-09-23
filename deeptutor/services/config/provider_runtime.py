@@ -8,15 +8,20 @@ from typing import Any
 from urllib.parse import urlparse
 
 from deeptutor.services.imagegen.config import ImagegenConfig
+from deeptutor.services.keypool import primary_api_key
 from deeptutor.services.model_selection import LLMSelection, apply_llm_selection_to_catalog
 from deeptutor.services.provider_registry import (
     NANOBOT_LLM_PROVIDERS,
     PROVIDERS,
     ProviderSpec,
+    api_format_for_provider,
+    api_format_from_legacy,
     canonical_provider_name,
     find_by_model,
     find_by_name,
     find_gateway,
+    wire_api_for_provider,
+    wire_api_from_api_format,
 )
 from deeptutor.services.videogen.config import VideogenConfig
 from deeptutor.services.voice.config import (
@@ -37,7 +42,13 @@ from .embedding_endpoint import (
     normalize_embedding_endpoint_for_display,
 )
 from .loader import load_config_with_main
-from .model_catalog import ModelCatalogService, get_model_catalog_service
+from .model_catalog import (
+    LLM_SHAPED_SERVICES,
+    MODEL_CAPABILITY_KEYS,
+    ModelCatalogService,
+    get_model_catalog_service,
+)
+from .provider_links import resolve_profile_provider
 
 
 @dataclass(frozen=True)
@@ -86,6 +97,7 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
         supports_answer=True,
     ),
     "serper": SearchProviderSpec(label="Serper", requires_api_key=True, soft_fallback=False),
+    "serply": SearchProviderSpec(label="Serply", requires_api_key=True, soft_fallback=False),
     "firecrawl": SearchProviderSpec(label="Firecrawl", requires_api_key=True, soft_fallback=False),
     # China-hosted engines. Doubao is the one that writes its own answer: Ark
     # exposes web search only as a tool on a Doubao model, never standalone.
@@ -297,10 +309,23 @@ class VoiceProviderSpec:
     is_local: bool = False
 
 
-# Voice providers in the OpenAI-compatible cluster. A single adapter covers all
-# of these; bespoke providers (DashScope native, ElevenLabs, Gemini, Deepgram)
-# would register their own ``adapter`` value once implemented.
+# Voice providers either use the shared OpenAI-compatible adapter or a native
+# protocol adapter registered by name (DashScope and Volcengine Speech TTS/STT).
 TTS_PROVIDERS: dict[str, VoiceProviderSpec] = {
+    "volcengine_speech": VoiceProviderSpec(
+        label="Volcengine Speech (Doubao)",
+        default_api_base="https://openspeech.bytedance.com/api/v3",
+        adapter="volcengine",
+        default_model="seed-tts-2.0",
+        default_voice="zh_female_vv_uranus_bigtts",
+    ),
+    "dashscope": VoiceProviderSpec(
+        label="Aliyun DashScope",
+        default_api_base="https://dashscope.aliyuncs.com/api/v1",
+        adapter="dashscope",
+        default_model="qwen3-tts-flash",
+        default_voice="Cherry",
+    ),
     "openai": VoiceProviderSpec(
         label="OpenAI",
         default_api_base="https://api.openai.com/v1",
@@ -349,6 +374,18 @@ TTS_PROVIDERS: dict[str, VoiceProviderSpec] = {
 }
 
 STT_PROVIDERS: dict[str, VoiceProviderSpec] = {
+    "volcengine_speech": VoiceProviderSpec(
+        label="Volcengine Speech (Doubao)",
+        default_api_base="https://openspeech.bytedance.com/api/v3",
+        adapter="volcengine",
+        default_model="bigmodel",
+    ),
+    "dashscope": VoiceProviderSpec(
+        label="Aliyun DashScope",
+        default_api_base="https://dashscope.aliyuncs.com/api/v1",
+        adapter="dashscope",
+        default_model="paraformer-v2",
+    ),
     "openai": VoiceProviderSpec(
         label="OpenAI",
         default_api_base="https://api.openai.com/v1",
@@ -391,6 +428,10 @@ STT_PROVIDERS: dict[str, VoiceProviderSpec] = {
 
 # Provider-name aliases accepted from older/loose catalog values.
 VOICE_PROVIDER_ALIASES = {
+    "volcengine": "volcengine_speech",
+    "doubao": "volcengine_speech",
+    "aliyun": "dashscope",
+    "bailian": "dashscope",
     "azure": "azure_openai",
     "aoai": "azure_openai",
     "openai_compatible": "custom",
@@ -427,6 +468,12 @@ class GenerationProviderSpec:
 # Image-generation providers in the OpenAI-compatible cluster. A single adapter
 # covers all of these; ``default_model`` is only a Settings prefill hint.
 IMAGEGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
+    "dashscope": GenerationProviderSpec(
+        label="Aliyun DashScope",
+        default_api_base="https://dashscope.aliyuncs.com/api/v1",
+        adapter="dashscope",
+        default_model="wanx2.1-t2i-turbo",
+    ),
     "openai": GenerationProviderSpec(
         label="OpenAI",
         default_api_base="https://api.openai.com/v1",
@@ -473,6 +520,12 @@ IMAGEGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
 # Video-generation providers. Text-to-video has no synchronous standard; these
 # all use the async-task adapter (submit → poll → download).
 VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
+    "dashscope": GenerationProviderSpec(
+        label="Aliyun DashScope",
+        default_api_base="https://dashscope.aliyuncs.com/api/v1",
+        adapter="dashscope",
+        default_model="wanx2.1-t2v-turbo",
+    ),
     "volcengine": GenerationProviderSpec(
         label="Volcengine Ark (Seedance)",
         default_api_base="https://ark.cn-beijing.volces.com/api/v3",
@@ -489,6 +542,8 @@ VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
 
 # Provider-name aliases accepted from older/loose catalog values.
 GENERATION_PROVIDER_ALIASES = {
+    "aliyun": "dashscope",
+    "bailian": "dashscope",
     "ark": "volcengine",
     "volces": "volcengine",
     "doubao": "volcengine",
@@ -513,7 +568,7 @@ class NormalizedProviderConfig:
     """Normalized provider configuration input."""
 
     name: str
-    api_key: str = ""
+    api_key: str | list[str] = ""
     api_base: str | None = None
     api_version: str | None = None
     extra_headers: dict[str, str] | None = None
@@ -528,13 +583,17 @@ class ResolvedLLMConfig:
     provider_mode: str
     binding_hint: str | None = None
     binding: str = "openai"
-    api_key: str = ""
+    api_key: str | list[str] = ""
     base_url: str | None = None
     effective_url: str | None = None
     api_version: str | None = None
     extra_headers: dict[str, str] = field(default_factory=dict)
+    wire_api: str = "auto"
+    api_format: str = "auto"
     reasoning_effort: str | None = None
     context_window: int | None = None
+    # The active model's explicit capability overrides (see MODEL_CAPABILITY_KEYS).
+    capabilities: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -546,7 +605,7 @@ class ResolvedEmbeddingConfig:
     provider_mode: str
     binding_hint: str | None = None
     binding: str = "openai"
-    api_key: str = ""
+    api_key: str | list[str] = ""
     base_url: str | None = None
     effective_url: str | None = None
     api_version: str | None = None
@@ -588,6 +647,12 @@ class ResolvedSearchConfig:
 
 def _as_str(value: Any) -> str:
     return str(value).strip() if value is not None else ""
+
+
+def _as_api_key(value: Any) -> str | list[str]:
+    if isinstance(value, list):
+        return [key for item in value if (key := _as_str(item))]
+    return _as_str(value)
 
 
 def _to_headers(value: Any) -> dict[str, str]:
@@ -638,6 +703,40 @@ def _with_personal_llm_profiles(catalog: dict[str, Any]) -> dict[str, Any]:
         return catalog
 
 
+def _model_capabilities(model: dict[str, Any] | None) -> dict[str, bool]:
+    raw = (model or {}).get("capabilities")
+    if not isinstance(raw, dict):
+        return {}
+    return {key: bool(raw[key]) for key in MODEL_CAPABILITY_KEYS if isinstance(raw.get(key), bool)}
+
+
+def _register_catalog_capabilities(catalog: dict[str, Any]) -> None:
+    """Publish every model's explicit capability overrides to the LLM tables.
+
+    Runs on each resolution so an override removed in Settings stops applying
+    without a restart. Imported lazily: ``deeptutor.services.llm`` imports this
+    module for its config, so a module-level import would close a cycle.
+    """
+    from deeptutor.services.llm.capabilities import set_catalog_capability_overrides
+
+    entries: list[tuple[str, str, dict[str, bool]]] = []
+    for service_name in LLM_SHAPED_SERVICES:
+        service = catalog.get("services", {}).get(service_name, {})
+        for profile in service.get("profiles", []) or []:
+            if not isinstance(profile, dict):
+                continue
+            binding = canonical_provider_name(_as_str(profile.get("binding"))) or ""
+            for model in profile.get("models", []) or []:
+                if not isinstance(model, dict):
+                    continue
+                effective = resolve_profile_provider(catalog, service_name, profile, model)
+                binding = canonical_provider_name(_as_str(effective.get("binding"))) or ""
+                overrides = _model_capabilities(model)
+                if overrides:
+                    entries.append((binding, _as_str(model.get("model")), overrides))
+    set_catalog_capability_overrides(entries)
+
+
 def _active_profile_and_model(
     catalog: dict[str, Any],
     service: ModelCatalogService,
@@ -651,13 +750,16 @@ def _active_profile_and_model(
 def _collect_provider_pool(catalog: dict[str, Any]) -> dict[str, NormalizedProviderConfig]:
     providers: dict[str, NormalizedProviderConfig] = {}
     llm_profiles = catalog.get("services", {}).get("llm", {}).get("profiles", [])
-    for profile in llm_profiles:
+    for raw in llm_profiles:
+        profile = resolve_profile_provider(
+            catalog, "llm", raw, next(iter(raw.get("models", [])), None)
+        )
         name = canonical_provider_name(_as_str(profile.get("binding")))
         if not name:
             continue
         providers[name] = NormalizedProviderConfig(
             name=name,
-            api_key=_as_str(profile.get("api_key")),
+            api_key=_as_api_key(profile.get("api_key")),
             api_base=_as_str(profile.get("base_url")) or None,
             api_version=_as_str(profile.get("api_version")) or None,
             extra_headers=_to_headers(profile.get("extra_headers")) or None,
@@ -669,14 +771,14 @@ def _choose_resolved_provider(
     *,
     hint: str | None,
     model: str,
-    api_key: str,
+    api_key: str | list[str],
     api_base: str | None,
     provider_pool: dict[str, NormalizedProviderConfig],
 ) -> ProviderSpec:
     explicit_spec = find_by_name(hint) if hint else None
     detected_gateway = find_gateway(
         provider_name=None,
-        api_key=api_key or None,
+        api_key=primary_api_key(api_key),
         api_base=api_base or None,
     )
     # Keep backward compatibility: old `binding=openai` should not block
@@ -720,28 +822,61 @@ def resolve_llm_runtime_config(
     *,
     service: ModelCatalogService | None = None,
     llm_selection: dict[str, Any] | LLMSelection | None = None,
+    service_name: str = "llm",
 ) -> ResolvedLLMConfig:
-    """Resolve active LLM config with TutorBot-style provider matching."""
+    """Resolve active LLM config with TutorBot-style provider matching.
+
+    ``service_name`` selects which catalog service supplies the profile and
+    model. It is ``llm`` for everything the user drives; the ``task`` service
+    is the same shape and stands in for it on the calls DeepTutor makes on its
+    own. The provider pool it falls back to stays the LLM one either way —
+    a task profile that names a bare model still resolves against the
+    credentials configured for chat.
+    """
     catalog_service = service or get_model_catalog_service()
     loaded = _with_personal_llm_profiles(_load_catalog(catalog))
-    loaded = apply_llm_selection_to_catalog(loaded, llm_selection)
+    # Parse the payload once: ``apply_llm_selection_to_catalog`` would otherwise
+    # re-parse it, so a malformed selection would be validated (and rejected)
+    # from two places. ``from_payload`` is idempotent on an already-parsed value.
+    if service_name == "task" and llm_selection is None:
+        task = loaded.get("services", {}).get("task", {})
+        if task.get("mode") == "reference":
+            llm_selection = task.get("selection")
+            if not llm_selection:
+                raise ValueError("Choose a task model from a configured provider.")
+            service_name = "llm"
+        elif task.get("mode") == "inherit":
+            service_name = "llm"
+    selection = LLMSelection.from_payload(llm_selection)
+    loaded = apply_llm_selection_to_catalog(loaded, selection)
 
-    profile, model = _active_profile_and_model(loaded, catalog_service, "llm")
+    profile, model = _active_profile_and_model(loaded, catalog_service, service_name)
     resolved_model = _as_str((model or {}).get("model"))
-    if not resolved_model:
-        resolved_model = "gpt-4o-mini"
 
     binding_hint_raw = _as_str((profile or {}).get("binding"))
     binding_hint = canonical_provider_name(binding_hint_raw)
 
-    active_api_key = _as_str((profile or {}).get("api_key"))
+    active_api_key = _as_api_key((profile or {}).get("api_key"))
     active_api_base = _as_str((profile or {}).get("base_url"))
     active_api_version = _as_str((profile or {}).get("api_version"))
+    configured_wire_api = _as_str((profile or {}).get("wire_api")) or "auto"
+    configured_api_format = (profile or {}).get("api_format")
     reasoning_effort = _as_str((model or {}).get("reasoning_effort")) or None
+    # Per-conversation override (#641): an explicit reasoning_effort on the
+    # caller's LLMSelection takes precedence over the profile/model default
+    # resolved above. The model/global config value stays the fallback when
+    # no override is present, preserving today's behavior.
+    if selection is not None and selection.reasoning_effort:
+        reasoning_effort = selection.reasoning_effort
     active_extra_headers = _to_headers((profile or {}).get("extra_headers"))
     context_window = _coerce_optional_int((model or {}).get("context_window"))
     if context_window is None:
         context_window = _coerce_optional_int((model or {}).get("context_window_tokens"))
+
+    # Old diagnostics allowed users to adopt a guessed budget as model capacity.
+    # Preserve manual/provider values, but retire those explicitly marked fallback.
+    if (model or {}).get("context_window_source") == "default":
+        context_window = None
 
     provider_pool = _collect_provider_pool(loaded)
     spec = _choose_resolved_provider(
@@ -752,7 +887,11 @@ def resolve_llm_runtime_config(
         provider_pool=provider_pool,
     )
 
-    mapped = provider_pool.get(spec.name)
+    mapped = (
+        None
+        if (profile or {}).get("provider_ref") or (model or {}).get("provider_ref")
+        else provider_pool.get(spec.name)
+    )
     api_key = active_api_key or (mapped.api_key if mapped else "")
     api_base = active_api_base or ((mapped.api_base or "") if mapped else "")
     api_version = active_api_version or ((mapped.api_version or "") if mapped else "")
@@ -761,6 +900,14 @@ def resolve_llm_runtime_config(
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
     extra_headers = active_extra_headers or ((mapped.extra_headers or {}) if mapped else {})
+    # Profiles written before ``api_format`` existed carry only ``wire_api``;
+    # derive the format from it so their requests are byte-for-byte unchanged.
+    if configured_api_format is None:
+        api_format = api_format_from_legacy(spec, configured_wire_api)
+    else:
+        api_format = api_format_for_provider(configured_api_format, spec)
+    wire_api = wire_api_for_provider(wire_api_from_api_format(api_format), spec)
+    _register_catalog_capabilities(loaded)
 
     return ResolvedLLMConfig(
         model=resolved_model,
@@ -773,8 +920,11 @@ def resolve_llm_runtime_config(
         effective_url=api_base or None,
         api_version=api_version or None,
         extra_headers=extra_headers,
+        wire_api=wire_api,
+        api_format=api_format,
         reasoning_effort=reasoning_effort,
         context_window=context_window,
+        capabilities=_model_capabilities(model),
     )
 
 
@@ -797,13 +947,16 @@ def _collect_embedding_provider_pool(
 ) -> dict[str, NormalizedProviderConfig]:
     providers: dict[str, NormalizedProviderConfig] = {}
     embedding_profiles = catalog.get("services", {}).get("embedding", {}).get("profiles", [])
-    for profile in embedding_profiles:
+    for raw in embedding_profiles:
+        profile = resolve_profile_provider(
+            catalog, "embedding", raw, next(iter(raw.get("models", [])), None)
+        )
         name = _canonical_embedding_provider_name(_as_str(profile.get("binding")))
         if not name:
             continue
         providers[name] = NormalizedProviderConfig(
             name=name,
-            api_key=_as_str(profile.get("api_key")),
+            api_key=_as_api_key(profile.get("api_key")),
             api_base=_as_str(profile.get("base_url")) or None,
             api_version=_as_str(profile.get("api_version")) or None,
             extra_headers=_to_headers(profile.get("extra_headers")) or None,
@@ -912,7 +1065,7 @@ def resolve_embedding_runtime_config(
     binding_hint_raw = _as_str((profile or {}).get("binding"))
     binding_hint = _canonical_embedding_provider_name(binding_hint_raw)
 
-    active_api_key = _as_str((profile or {}).get("api_key"))
+    active_api_key = _as_api_key((profile or {}).get("api_key"))
     active_api_base = _as_str((profile or {}).get("base_url"))
     active_api_version = _as_str((profile or {}).get("api_version"))
     active_extra_headers = _to_headers((profile or {}).get("extra_headers"))
@@ -932,7 +1085,11 @@ def resolve_embedding_runtime_config(
         provider_pool=provider_pool,
     )
     spec = EMBEDDING_PROVIDERS[provider_name]
-    mapped = provider_pool.get(provider_name)
+    mapped = (
+        None
+        if (profile or {}).get("provider_ref") or (model or {}).get("provider_ref")
+        else provider_pool.get(provider_name)
+    )
 
     api_key = active_api_key or (mapped.api_key if mapped else "")
     api_base = active_api_base or ((mapped.api_base or "") if mapped else "")
@@ -967,8 +1124,10 @@ def resolve_embedding_runtime_config(
         dimension=dimension,
         send_dimensions=send_dimensions,
         request_timeout=60,
-        batch_size=10,
-        batch_delay=0.0,
+        # Some providers (e.g. Volcengine Ark plan tier) enforce very low RPM limits;
+        # allow per-profile batch_size/batch_delay in the embedding profile, defaults unchanged
+        batch_size=_clamp_batch_size(profile),
+        batch_delay=_clamp_batch_delay(profile),
     )
 
 
@@ -1002,8 +1161,20 @@ def resolve_tts_runtime_config(
     api_key = _as_str((profile or {}).get("api_key"))
     if not api_key and spec.is_local:
         api_key = "sk-no-key-required"
-    voice = _as_str((model or {}).get("voice")) or spec.default_voice
-    response_format = _as_str((model or {}).get("response_format")) or "mp3"
+    from deeptutor.services.voice.options import voice_model_options
+
+    options = voice_model_options(provider, "tts", resolved_model)
+    voice = _as_str((model or {}).get("voice")) or (
+        options["voices"][0]["id"] if options["voices"] else spec.default_voice
+    )
+    response_format = _as_str((model or {}).get("response_format")) or options["formats"][0]
+    raw_speed = (model or {}).get("speed")
+    speed = _coerce_optional_float(raw_speed)
+    if raw_speed not in (None, "") and speed is None:
+        raise ValueError("Speech speed must be a positive number.")
+    limits = options.get("speed")
+    if speed is not None and limits and not limits["min"] <= speed <= limits["max"]:
+        raise ValueError(f"Speech speed must be between {limits['min']} and {limits['max']}.")
 
     return TTSConfig(
         model=resolved_model,
@@ -1011,12 +1182,18 @@ def resolve_tts_runtime_config(
         adapter=spec.adapter,
         auth_style=spec.auth_style,
         api_key=api_key,
+        app_id=_as_str((profile or {}).get("app_id")),
+        resource_id=_as_str((model or {}).get("resource_id")),
         base_url=api_base,
         api_version=_as_str((profile or {}).get("api_version")) or None,
         extra_headers=_to_headers((profile or {}).get("extra_headers")),
         voice=voice,
         response_format=response_format,
-        speed=_coerce_optional_float((model or {}).get("speed")),
+        speed=speed,
+        language=_as_str((model or {}).get("language")) or None,
+        sample_rate=int((model or {}).get("sample_rate") or 24000),
+        instructions=_as_str((model or {}).get("instructions")),
+        max_input_chars=options.get("max_input_chars", 4096),
     )
 
 
@@ -1047,6 +1224,8 @@ def resolve_stt_runtime_config(
         request_style=spec.request_style,
         auth_style=spec.auth_style,
         api_key=api_key,
+        app_id=_as_str((profile or {}).get("app_id")),
+        resource_id=_as_str((model or {}).get("resource_id")),
         base_url=api_base,
         api_version=_as_str((profile or {}).get("api_version")) or None,
         extra_headers=_to_headers((profile or {}).get("extra_headers")),
@@ -1172,7 +1351,11 @@ def _resolve_search_max_results(catalog: dict[str, Any], default: int = 5) -> in
 
 def _search_profiles(catalog: dict[str, Any]) -> list[dict[str, Any]]:
     profiles = catalog.get("services", {}).get("search", {}).get("profiles", [])
-    return [profile for profile in profiles if isinstance(profile, dict)]
+    return [
+        resolve_profile_provider(catalog, "search", profile)
+        for profile in profiles
+        if isinstance(profile, dict) and not profile.get("provider_only")
+    ]
 
 
 def search_provider_credentials(
@@ -1216,8 +1399,6 @@ def search_missing_credential(provider: str, api_key: str, base_url: str) -> str
 def search_fallback_candidates(
     requested: str,
     catalog: dict[str, Any] | None = None,
-    *,
-    service: ModelCatalogService | None = None,
 ) -> list[str]:
     """Ordered providers to try after *requested* fails at runtime.
 
@@ -1228,7 +1409,6 @@ def search_fallback_candidates(
     enter the chain, and ``none`` — an explicit "search is off" — is excluded.
     """
     name = (requested or "").strip().lower()
-    catalog_service = service or get_model_catalog_service()
     loaded = _load_catalog(catalog)
     candidates: list[str] = []
     for profile in _search_profiles(loaded):
@@ -1357,3 +1537,17 @@ __all__ = [
     "resolve_search_runtime_config",
     "search_provider_state",
 ]
+
+
+def _clamp_batch_size(profile: dict | None) -> int:
+    try:
+        return max(1, int((profile or {}).get("batch_size", 10)))
+    except Exception:
+        return 10
+
+
+def _clamp_batch_delay(profile: dict | None) -> float:
+    try:
+        return max(0.0, float((profile or {}).get("batch_delay", 0.0)))
+    except Exception:
+        return 0.0

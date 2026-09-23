@@ -264,7 +264,7 @@ def _install_fake_index(monkeypatch, nodes) -> dict:
     def fake_cached_index(_dir):
         return object()
 
-    def fake_build_retriever(_index, _dir, *, top_k):
+    def fake_build_retriever(_index, _dir, *, top_k, **_kwargs):
         seen["top_k"] = top_k
         return _FakeRetriever(nodes)
 
@@ -633,7 +633,7 @@ def test_ranking_truncation_falls_back_to_the_lesson_lookup(monkeypatch, tmp_pat
     monkeypatch.setattr(
         storage.retrievers,
         "build_retriever",
-        lambda _index, _dir, *, top_k: _FakeRetriever(
+        lambda _index, _dir, *, top_k, **_kwargs: _FakeRetriever(
             [TextNode(text="off-topic", metadata={LESSON_KEY: "U9L9"})]
         ),
     )
@@ -651,7 +651,7 @@ def test_unknown_standard_still_returns_nothing_after_the_fallback(monkeypatch, 
     monkeypatch.setattr(
         storage.retrievers,
         "build_retriever",
-        lambda _index, _dir, *, top_k: _FakeRetriever([]),
+        lambda _index, _dir, *, top_k, **_kwargs: _FakeRetriever([]),
     )
     assert storage.retrieve_nodes(tmp_path, "q", standard_code="9.ZZ.A.1") == []
 

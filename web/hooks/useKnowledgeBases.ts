@@ -1,9 +1,14 @@
 "use client";
 
+import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  connectLightRagServer as connectLightRagServerApi,
+  connectImaKnowledgeBase as connectImaApi,
+  connectWeKnora as connectWeKnoraApi,
   connectLinkedFolder as connectLinkedFolderApi,
+  connectMarginNote4Library as connectMarginNote4Api,
   connectObsidianVault as connectObsidianApi,
   createKnowledgeBase as createKbApi,
   deleteKnowledgeBase as deleteKbApi,
@@ -14,11 +19,12 @@ import {
   reindexKnowledgeBase as reindexKbApi,
   retryKnowledgeBase as retryKbApi,
   setDefaultKnowledgeBase as setDefaultKbApi,
-  uploadKnowledgeBaseFiles as uploadKbApi,
   type KnowledgeTaskResponse,
   type KnowledgeUploadPolicy,
   type RagProviderSummary,
-} from "@/lib/knowledge-api";
+} from "@/features/knowledge/api/catalog";
+import { connectLightRagServer as connectLightRagServerApi } from "@/features/knowledge/api/engines";
+import { uploadKnowledgeBaseFiles as uploadKbApi } from "@/features/knowledge/api/files";
 import {
   DEFAULT_UPLOAD_POLICY,
   type KnowledgeBase,
@@ -108,15 +114,20 @@ export function useKnowledgeBases() {
           const status = kb.status ?? kb.statistics?.status;
           const kbProgress = kb.progress ?? kb.statistics?.progress;
           if (status === "error" && kbProgress) {
-            progress.setProgress(kb.name, kbProgress as ProgressInfo);
+            progress.setProgress(
+              knowledgeBaseRef(kb),
+              kbProgress as ProgressInfo,
+            );
             continue;
           }
           if (
             kbHasLiveProgress({ ...kb, progress: kbProgress as ProgressInfo })
           ) {
-            progress.setProgress(kb.name, (kbProgress as ProgressInfo) ?? {});
-            const taskId = (kbProgress as ProgressInfo | undefined)?.task_id;
-            progress.subscribeWs(kb.name, taskId || undefined);
+            progress.resumeTask(
+              knowledgeBaseRef(kb),
+              (kbProgress as ProgressInfo) ?? {},
+              kb.name,
+            );
           }
         }
       } catch (err) {
@@ -145,7 +156,7 @@ export function useKnowledgeBases() {
         ...kb,
         status: kb.status ?? kb.statistics?.status,
         progress:
-          progress.progressByKb[kb.name] ||
+          progress.progressByKb[knowledgeBaseRef(kb)] ||
           kb.progress ||
           kb.statistics?.progress,
       })),
@@ -175,6 +186,9 @@ export function useKnowledgeBases() {
       name: string;
       provider: string;
       files: File[];
+      pageindexMode?: "flash" | "standard";
+      searchMode?: string;
+      embeddingModel?: EmbeddingModelSelection;
     }): Promise<KnowledgeTaskResponse> => {
       const result = await createKbApi(params);
       invalidateKnowledgeCaches();
@@ -197,8 +211,6 @@ export function useKnowledgeBases() {
             progress_percent: 0,
           },
         });
-      } else {
-        progress.subscribeWs(params.name);
       }
       await load({ force: true, showSpinner: false });
       return result;
@@ -211,8 +223,9 @@ export function useKnowledgeBases() {
       kbName: string,
       files: File[],
       provider?: string,
+      destSubdir?: string,
     ): Promise<KnowledgeTaskResponse> => {
-      const result = await uploadKbApi(kbName, files, { provider });
+      const result = await uploadKbApi(kbName, files, { provider, destSubdir });
       invalidateKnowledgeCaches();
       const fileCount = files.length;
       if (result.task_id) {
@@ -251,8 +264,16 @@ export function useKnowledgeBases() {
   );
 
   const reindex = useCallback(
-    async (kbName: string): Promise<KnowledgeTaskResponse> => {
-      const result = await reindexKbApi(kbName);
+    async (
+      kbName: string,
+      configFingerprint?: string,
+      embeddingModel?: EmbeddingModelSelection,
+    ): Promise<KnowledgeTaskResponse> => {
+      const result = await reindexKbApi(
+        kbName,
+        configFingerprint,
+        embeddingModel,
+      );
       if (result.noop) {
         await load({ force: true, showSpinner: false });
         return result;
@@ -340,6 +361,43 @@ export function useKnowledgeBases() {
     [load],
   );
 
+  const connectMarginNote4 = useCallback(
+    async (params: { name: string }) => {
+      await connectMarginNote4Api(params);
+      invalidateKnowledgeCaches();
+      await load({ force: true, showSpinner: false });
+    },
+    [load],
+  );
+
+  const connectWeKnora = useCallback(
+    async (params: {
+      name: string;
+      serverUrl: string;
+      apiKey: string;
+      knowledgeBaseId: string;
+    }) => {
+      await connectWeKnoraApi(params);
+      invalidateKnowledgeCaches();
+      await load({ force: true, showSpinner: false });
+    },
+    [load],
+  );
+
+  const connectIma = useCallback(
+    async (params: {
+      name: string;
+      clientId: string;
+      apiKey: string;
+      knowledgeBaseId: string;
+    }) => {
+      await connectImaApi(params);
+      invalidateKnowledgeCaches();
+      await load({ force: true, showSpinner: false });
+    },
+    [load],
+  );
+
   return {
     kbs: combinedKbs,
     rawKbs: kbs,
@@ -363,6 +421,9 @@ export function useKnowledgeBases() {
     connectObsidian,
     connectLinkedFolder,
     connectLightRagServer,
+    connectWeKnora,
+    connectMarginNote4,
+    connectIma,
   };
 }
 

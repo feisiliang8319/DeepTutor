@@ -80,6 +80,23 @@ def test_llm_explicit_binding_and_headers() -> None:
     assert resolved.extra_headers == {"APP-Code": "abc"}
 
 
+def test_llm_runtime_preserves_api_key_array() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "LLM pool",
+            "binding": "openai",
+            "base_url": "https://api.example.com/v1",
+            "api_key": ["key-a", "key-b"],
+            "api_version": "",
+            "extra_headers": {},
+            "models": [{"id": "llm-m", "name": "m", "model": "gpt-4o-mini"}],
+        }
+    )
+
+    assert resolve_llm_runtime_config(catalog=catalog).api_key == ["key-a", "key-b"]
+
+
 def test_llm_api_key_prefix_gateway() -> None:
     catalog = _build_catalog(
         llm_profile={
@@ -348,6 +365,19 @@ def test_llm_local_fallback() -> None:
     assert resolved.api_key == "sk-no-key-required"
 
 
+def test_llm_empty_catalog_does_not_fallback_to_openai() -> None:
+    catalog = _build_catalog()
+    catalog["services"]["llm"] = {
+        "active_profile_id": None,
+        "active_model_id": None,
+        "profiles": [],
+    }
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.model == ""
+
+
 def test_llm_minimax_binding_uses_global_endpoint() -> None:
     catalog = _build_catalog(
         llm_profile={
@@ -538,6 +568,69 @@ def test_llm_reasoning_effort_resolves_from_catalog() -> None:
     assert resolved.reasoning_effort == "high"
 
 
+def test_llm_selection_reasoning_effort_overrides_catalog_default() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "LLM",
+            "binding": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "sk-test",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "GPT 4o mini",
+                    "model": "gpt-4o-mini",
+                    "reasoning_effort": "high",
+                }
+            ],
+        }
+    )
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        llm_selection={"profile_id": "llm-p", "model_id": "llm-m", "reasoning_effort": "low"},
+    )
+    assert resolved.reasoning_effort == "low"
+
+
+def test_llm_selection_without_reasoning_effort_keeps_catalog_default() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "LLM",
+            "binding": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "sk-test",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "GPT 4o mini",
+                    "model": "gpt-4o-mini",
+                    "reasoning_effort": "high",
+                }
+            ],
+        }
+    )
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        llm_selection={"profile_id": "llm-p", "model_id": "llm-m"},
+    )
+    assert resolved.reasoning_effort == "high"
+
+
+def test_llm_selection_reasoning_effort_applies_even_without_catalog_default() -> None:
+    catalog = _build_catalog()
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        llm_selection={"profile_id": "llm-p", "model_id": "llm-m", "reasoning_effort": "xhigh"},
+    )
+    assert resolved.reasoning_effort == "xhigh"
+
+
 def test_search_fallback_to_duckduckgo_without_key() -> None:
     catalog = _build_catalog(
         search_profile={
@@ -712,3 +805,12 @@ def test_every_search_provider_has_a_registered_implementation() -> None:
     registered = set(list_providers())
     expected = {name for name in SEARCH_PROVIDERS if name != "none"}
     assert registered == expected
+
+
+def test_old_adopted_fallback_is_not_a_model_capacity():
+    catalog = _build_catalog()
+    model = catalog["services"]["llm"]["profiles"][0]["models"][0]
+    model.update(model="glm-5.3-flash", context_window=16384, context_window_source="default")
+    assert resolve_llm_runtime_config(catalog=catalog).context_window is None
+    model["context_window_source"] = "manual"
+    assert resolve_llm_runtime_config(catalog=catalog).context_window == 16384

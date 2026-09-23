@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Database, NotebookPen } from "lucide-react";
-import { listKnowledgeBases } from "@/lib/knowledge-api";
+import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { listSkills } from "@/lib/skills-api";
 import { listNotebooks } from "@/lib/notebook-api";
 
@@ -112,11 +112,21 @@ export default function AssetPicker({
           listNotebooks().catch(() => []),
         ]);
         setKbs(
-          kbList.map((kb) => ({
-            id: kb.id || kb.name,
-            label: kb.name,
-            hint: kb.provenance_label,
-          })),
+          // Match the server's provisioning contract: these connected kinds
+          // require their own capability and cannot be used by Partner RAG.
+          kbList
+            .filter(
+              (kb) =>
+                kb.available !== false &&
+                !["subagent", "obsidian", "marginnote4"].includes(
+                  String(kb.metadata?.type ?? ""),
+                ),
+            )
+            .map((kb) => ({
+              id: kb.id || kb.name,
+              label: kb.name,
+              hint: kb.provenance_label,
+            })),
         );
         setSkills(
           skillList.map((skill) => ({

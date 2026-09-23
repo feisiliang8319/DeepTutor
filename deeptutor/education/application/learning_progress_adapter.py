@@ -213,6 +213,12 @@ def sync_learner(
         conn, learner_id=learner_id, course_version_id=course_version_id, book_id=book
     )
     store = LearningStore(root=learning_root)
+    # 上游 v1.6.x 的 LearningStore 带乐观锁：save 要求 progress.version 等于库里
+    # 当前 revision。投影是整份覆盖（education DB 才是权威源），所以直接接上现有
+    # revision，而不是当成并发冲突报错——否则第二次同步起每次都失败。
+    existing = store.load(book)
+    if existing is not None:
+        progress.version = existing.version
     store.save(progress)
 
     return SyncReport(
@@ -221,7 +227,8 @@ def sync_learner(
         knowledge_points=sum(len(m.knowledge_points) for m in progress.modules),
         mastered=sum(1 for v in progress.qualitative_mastery.values() if v),
         due_reviews=len(progress.review_queue),
-        path=learning_root / f"{book}.json",
+        # v1.6.x 起学习进度落在 learning_root 下的 SQLite，不再是每本一个 JSON。
+        path=store.db_path,
     )
 
 

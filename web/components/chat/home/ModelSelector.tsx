@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Bot, Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLingerExpand } from "@/hooks/use-linger-expand";
+import { useOutsideClick } from "@/hooks/use-outside-click";
+import ToolbarLabel from "./ToolbarLabel";
 import ProviderIcon from "@/components/common/ProviderIcon";
-import type { LLMSelection } from "@/lib/unified-ws";
+import type { LLMSelection } from "@/features/chat/model/protocol";
 import {
   llmSelectionKey,
   sameLLMSelection,
@@ -112,7 +114,9 @@ export default function ModelSelector({
   systemDefaultDetail,
   helperText,
   placement = "top",
+  pinned = false,
   onChange,
+  onRefresh,
 }: {
   options: LLMOption[];
   activeDefault: LLMSelection | null;
@@ -124,12 +128,19 @@ export default function ModelSelector({
   systemDefaultDetail?: string;
   helperText?: string;
   placement?: "top" | "bottom";
+  /** Optional always-visible label for surfaces outside the composer. */
+  pinned?: boolean;
   onChange: (selection: LLMSelection | null) => void;
+  onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { expanded, linger, triggerProps: lingerProps } = useLingerExpand(open);
+  const {
+    expanded,
+    linger,
+    triggerProps: lingerProps,
+  } = useLingerExpand(open, 1200, pinned);
 
   const selectedSelection = allowSystemDefault
     ? value
@@ -142,32 +153,27 @@ export default function ModelSelector({
     [options, selectedSelection],
   );
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (rootRef.current && !rootRef.current.contains(target)) {
-        setOpen(false);
-        linger();
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open, linger]);
+  useOutsideClick(rootRef, open, () => {
+    setOpen(false);
+    linger();
+  });
 
   const defaultLabel = systemDefaultLabel || t("System default");
   const defaultDetail =
     systemDefaultDetail || t("Use the active default model from Settings");
+  const canRefresh = error && Boolean(onRefresh);
   const disabled =
-    loading || error || (options.length === 0 && !allowSystemDefault);
+    loading ||
+    (!canRefresh && (error || (options.length === 0 && !allowSystemDefault)));
   const label = loading
     ? t("Loading models")
     : error
-      ? t("Models unavailable")
+      ? canRefresh
+        ? t("Refresh models")
+        : t("Models unavailable")
       : allowSystemDefault && !selectedSelection
         ? defaultLabel
-        : // Official model ID, consistent with the dropdown rows.
-          selectedOption?.model ||
+        : selectedOption?.model ||
           selectedOption?.model_name ||
           t("Select model");
   const menuPlacementClass =
@@ -175,15 +181,20 @@ export default function ModelSelector({
 
   return (
     <div ref={rootRef} className="relative">
-      {/* Same resting/expanded treatment as PersonaSelector: the brand
-          icon is the whole control at rest; hovering (or opening) slides
-          the model name out with a max-width animation and lingers ~1.2s
-          after leave/selection before collapsing. */}
+      {/* The model name shares the composer selectors' spring and hover delay. */}
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-        aria-label={t("Select model")}
+        onClick={() => {
+          if (canRefresh) {
+            setOpen(false);
+            onRefresh?.();
+            return;
+          }
+          setOpen((current) => !current);
+        }}
+        aria-label={canRefresh ? t("Refresh models") : t("Select model")}
+        title={canRefresh ? t("Refresh models") : label}
         aria-expanded={open}
         {...lingerProps}
         className={`inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
@@ -199,19 +210,13 @@ export default function ModelSelector({
         ) : (
           <ProviderIcon provider={selectedOption?.provider} size={16} />
         )}
-        <span
-          className={`flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin-left] duration-300 ease-out ${
-            expanded
-              ? "ml-1.5 max-w-[180px] opacity-100"
-              : "ml-0 max-w-0 opacity-0"
-          }`}
-        >
-          <span className="min-w-0 truncate">{label}</span>
+        <ToolbarLabel expanded={expanded} fullWidth>
+          <span className="min-w-0">{label}</span>
           <ChevronDown
             size={13}
             className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
           />
-        </span>
+        </ToolbarLabel>
       </button>
 
       {open && !disabled && (

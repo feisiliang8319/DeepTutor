@@ -1,5 +1,7 @@
 "use client";
 
+import { BOOKS_HOME } from "@/lib/learning-routes";
+
 /**
  * SessionActivityPanel — right-side column of *floating cards* recording
  * the conversation's tools, knowledge bases, Space refs, and attachments.
@@ -34,7 +36,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { docIconFor, formatBytes, isSvgFilename } from "@/lib/doc-attachments";
-import type { MessageAttachment } from "@/context/UnifiedChatContext";
+import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { listSessions, type SessionSummary } from "@/lib/session-api";
 import { listNotebooks, type NotebookSummary } from "@/lib/notebook-api";
 import { bookApi } from "@/lib/book-api";
@@ -156,13 +158,13 @@ const SPACE_CATEGORIES: Record<string, SpaceCategoryDef> = {
   },
   books: {
     key: "books",
-    href: "/space/books",
+    href: BOOKS_HOME,
     label: "Books",
     icon: BookOpen,
   },
   notebooks: {
     key: "notebooks",
-    href: "/space/notebooks",
+    href: "/notebooks",
     label: "Notebooks",
     icon: NotebookPen,
   },

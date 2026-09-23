@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -111,7 +112,9 @@ def persist_curriculum_index(index: Any, storage_dir: Path) -> bool:
         return False
 
 
-def create_index(documents: list[Any], storage_dir: Path, *, show_progress: bool = True) -> int:
+def create_index(
+    documents: list[Any], storage_dir: Path, *, show_progress: bool | None = None
+) -> int:
     index, count = ingestion.create_index_from_documents(
         documents, storage_dir, show_progress=show_progress
     )
@@ -124,7 +127,7 @@ def insert_documents(existing_storage: Path, storage_dir: Path, documents: list[
     index = vector_store.load_index(existing_storage)
     _validate_persisted_embeddings(index, existing_storage)
     if hasattr(index, "insert_nodes"):
-        count = ingestion.insert_documents_into_index(index, documents, show_progress=True)
+        count = ingestion.insert_documents_into_index(index, documents)
     else:
         # Some tests use a tiny fake index that only implements insert().
         for document in documents:
@@ -270,6 +273,14 @@ def _load_validated_index(storage_dir: Path) -> Any:
 
 def _cached_index(storage_dir: Path) -> Any:
     key = (str(storage_dir.resolve()), _freshness_token(storage_dir))
+    from deeptutor.services.embedding.config import scoped_embedding_config
+
+    config = scoped_embedding_config()
+    if config is not None:
+        # Include credentials too: rotating a key must not reuse a client with
+        # the old key. Only a digest is retained in the in-memory cache key.
+        identity = hashlib.sha256(json.dumps(asdict(config), sort_keys=True).encode()).hexdigest()
+        key = (*key, identity)
     now = time.monotonic()
     with _INDEX_CACHE_LOCK:
         _prune_index_cache_locked(now)
@@ -428,12 +439,14 @@ def retrieve_nodes(
     if not scope:
         if curriculum_aware:
             return []
-        retriever = retrievers.build_retriever(index, storage_dir, top_k=top_k)
-        return retriever.retrieve(query)
+        return retrievers.retrieve_nodes(index, storage_dir, query, top_k=top_k)
 
     candidates = max(top_k * _FILTER_OVERSAMPLE, _FILTER_MIN_CANDIDATES)
-    retriever = retrievers.build_retriever(index, storage_dir, top_k=candidates)
-    matched = [node for node in retriever.retrieve(query) if _lesson_key_of(node) in scope]
+    matched = [
+        node
+        for node in retrievers.retrieve_nodes(index, storage_dir, query, top_k=candidates)
+        if _lesson_key_of(node) in scope
+    ]
     if matched:
         return matched[:top_k]
 

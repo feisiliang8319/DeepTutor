@@ -205,7 +205,12 @@ def test_resync_overwrites_rather_than_accumulates(conn, course_version, graph, 
     p = load_back(tmp_path, "edu-test")
     assert p.qualitative_mastery["n-proc"] is True
     assert report.mastered == 1
-    assert len(list(tmp_path.glob("*.json"))) == 1, "同一个 book_id 只应有一份文件"
+    # 存储已是 SQLite（上游 v1.6.x）：同一个 book_id 只应有一条记录，且被覆盖成
+    # 第二次同步的状态——第二次 save 不能被乐观锁当成并发冲突拒掉。
+    from deeptutor.learning.storage import LearningStore
+
+    assert LearningStore(root=tmp_path).list_all() == ["edu-test"]
+    assert report.path.name == "mastery.sqlite3"
 
 
 def test_unknown_learner_is_rejected(conn, course_version, graph, tmp_path):

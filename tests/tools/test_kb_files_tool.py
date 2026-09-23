@@ -99,10 +99,15 @@ class TestMountGate:
             exclusive=True,
         )
         assert tools == [
+            "workspace_list",
+            "workspace_read",
+            "workspace_search",
+            "workspace_present",
             "obsidian_read",
             "rag",
             "kb_files",
             "curriculum_lessons",
+            "knowledge_frontier",
             "ask_user",
         ]
 

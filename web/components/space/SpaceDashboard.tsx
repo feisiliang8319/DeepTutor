@@ -3,10 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { useCapabilityFilter } from "@/features/capabilities/useCapabilityCatalog";
 import {
   ArrowUpRight,
+  BookOpen,
+  Brain,
   ClipboardList,
-  GraduationCap,
+  Ear,
+  Github,
   History,
   NotebookPen,
   Plug,
@@ -21,8 +25,8 @@ import { getCliApps } from "@/lib/cli-apps-api";
 import { listSessions } from "@/lib/session-api";
 import { listNotebooks, listNotebookEntries } from "@/lib/notebook-api";
 import { listPersonas } from "@/lib/personas-api";
+import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { listSkills } from "@/lib/skills-api";
-import { fetchAllProgress } from "@/lib/learning-api";
 
 /**
  * Learning Space dashboard — the hub of `/space`.
@@ -36,6 +40,8 @@ import { fetchAllProgress } from "@/lib/learning-api";
 type Lang = { zh: string; en: string };
 
 type DashKey =
+  | "knowledge"
+  | "memory"
   | "chat_history"
   | "notebooks"
   | "question_bank"
@@ -43,7 +49,7 @@ type DashKey =
   | "skills"
   | "mcp"
   | "cli_apps"
-  | "mastery_path";
+  | "whisper";
 
 interface DashboardItem {
   key: DashKey;
@@ -51,11 +57,28 @@ interface DashboardItem {
   icon: LucideIcon;
   title: Lang;
   blurb: Lang;
-  /** Unit shown after the live count, e.g. "168 conversations". */
-  unit: Lang;
+  /**
+   * Unit shown after the live count, e.g. "168 conversations". Omitted
+   * together with ``load`` for a tile that has nothing to count.
+   */
+  unit?: Lang;
   /** Icon-tile accent — full class strings so Tailwind keeps them. */
   tile: string;
-  load: () => Promise<number>;
+  /**
+   * Live count for the tile. Optional: a surface with no countable rows (an
+   * ephemeral room, say) renders as title + blurb instead of showing a
+   * permanently-loading number.
+   */
+  load?: () => Promise<number>;
+  /** GitHub handle of the contributor this surface came from. */
+  credit?: string;
+  /**
+   * Turn capability this surface needs, when it is not served by this
+   * repository. The tile is withheld unless the backend registry actually
+   * holds the name, so a stock install never offers a room whose capability
+   * was never installed (#963).
+   */
+  requiresCapability?: string;
 }
 
 interface DashboardGroup {
@@ -82,7 +105,7 @@ const GROUPS: DashboardGroup[] = [
       },
       {
         key: "notebooks",
-        href: "/space/notebooks",
+        href: "/notebooks",
         icon: NotebookPen,
         title: { zh: "笔记本", en: "Notebooks" },
         blurb: {
@@ -106,26 +129,24 @@ const GROUPS: DashboardGroup[] = [
         tile: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
         load: async () => (await listNotebookEntries({ limit: 1 })).total,
       },
+      {
+        key: "knowledge",
+        href: "/knowledge-bases",
+        icon: BookOpen,
+        title: { zh: "知识中心", en: "Knowledge Center" },
+        blurb: {
+          zh: "管理知识库与检索引擎。",
+          en: "Manage knowledge bases and retrieval engines.",
+        },
+        unit: { zh: "个知识库", en: "knowledge bases" },
+        tile: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+        load: async () => (await listKnowledgeBases({ library: true })).length,
+      },
     ],
   },
   {
     label: { zh: "个性化", en: "Personalization" },
     items: [
-      {
-        key: "mastery_path",
-        href: "/space/learning",
-        icon: GraduationCap,
-        title: { zh: "精通之路", en: "Mastery Path" },
-        blurb: {
-          zh: "掌握式学习：硬门槛与间隔复习。",
-          en: "Mastery-based learning: hard gate and spaced review.",
-        },
-        unit: { zh: "条路径", en: "paths" },
-        tile: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
-        load: async () =>
-          (await fetchAllProgress()).summaries.filter((s) => s.kp_count > 0)
-            .length,
-      },
       {
         key: "personas",
         href: "/space/personas",
@@ -182,14 +203,71 @@ const GROUPS: DashboardGroup[] = [
         // What this reader can actually use, not what the deployment installed:
         // an app they were not granted is visible on the page but is not theirs.
         load: async () =>
-          (await getCliApps()).apps.filter((app) => app.granted && app.enabled)
+          (await getCliApps()).apps.filter(app => app.granted && app.enabled)
             .length,
+      },
+      {
+        key: "memory",
+        href: "/memory",
+        icon: Brain,
+        title: { zh: "记忆", en: "Memory" },
+        blurb: {
+          zh: "查看与整理导师记住的偏好和学习经历。",
+          en: "Review what your tutor remembers about you.",
+        },
+        tile: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+      },
+    ],
+  },
+  {
+    label: { zh: "更多项目", en: "More Projects" },
+    items: [
+      {
+        key: "whisper",
+        href: "/whisper",
+        icon: Ear,
+        title: { zh: "密语", en: "Whisper" },
+        blurb: {
+          zh: "双席位咨询练习房间：督导只对受训者耳语。",
+          en: "Dual-seat practice room — the supervisor whispers to the trainee only.",
+        },
+        tile: "bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400",
+        credit: "alanguan73",
+        // Served by the out-of-tree psych-academy plugin, not by this repo.
+        requiresCapability: "whisper_visitor",
       },
     ],
   },
 ];
 
-const ALL_ITEMS = GROUPS.flatMap((g) => g.items);
+const ALL_ITEMS = GROUPS.flatMap(g => g.items);
+
+/**
+ * The groups to render, given what the backend can actually serve.
+ *
+ * `isAvailable` is null while the probe is in flight: gated tiles stay hidden
+ * until then, so a surface whose capability was never installed does not flash
+ * into view and out again — an ungated tile is never affected. A group left
+ * with no tiles is dropped along with its heading, or "More Projects" would
+ * render as a title over nothing (#963).
+ */
+export function visibleGroups(
+  groups: DashboardGroup[],
+  isAvailable: ((name: string) => boolean) | null
+): DashboardGroup[] {
+  return groups
+    .map(group => ({
+      ...group,
+      items: group.items.filter(
+        item =>
+          !item.requiresCapability ||
+          (isAvailable?.(item.requiresCapability) ?? false)
+      ),
+    }))
+    .filter(group => group.items.length > 0);
+}
+
+export { GROUPS as DASHBOARD_GROUPS };
 
 export default function SpaceDashboard() {
   const { i18n } = useTranslation();
@@ -198,15 +276,22 @@ export default function SpaceDashboard() {
 
   const [counts, setCounts] = useState<Partial<Record<DashKey, number>>>({});
 
+  const capabilityAvailable = useCapabilityFilter();
+  const groups = useMemo(
+    () => visibleGroups(GROUPS, capabilityAvailable),
+    [capabilityAvailable]
+  );
+
   useEffect(() => {
     let cancelled = false;
     // Each tile loads independently so one slow/failed endpoint never blanks
     // the whole dashboard.
     for (const item of ALL_ITEMS) {
+      if (!item.load) continue;
       item
         .load()
-        .then((n) => {
-          if (!cancelled) setCounts((prev) => ({ ...prev, [item.key]: n }));
+        .then(n => {
+          if (!cancelled) setCounts(prev => ({ ...prev, [item.key]: n }));
         })
         .catch(() => {
           /* leave undefined → tile just omits the count */
@@ -225,20 +310,20 @@ export default function SpaceDashboard() {
         </h1>
         <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           {tr({
-            zh: "你的对话、智能体、笔记与练习，集中在一处 —— 从这里进入。",
-            en: "Your conversations, agents, notebooks, and practice in one place — enter from here.",
+            zh: "你的对话、智能体、笔记与题目，集中在一处 —— 从这里进入。",
+            en: "Your conversations, agents, notebooks, and questions in one place — enter from here.",
           })}
         </p>
       </header>
 
       <div className="space-y-9">
-        {GROUPS.map((group) => (
+        {groups.map(group => (
           <section key={group.label.en}>
             <h2 className="mb-3 px-0.5 font-serif text-[16px] font-semibold tracking-tight text-[var(--foreground)]">
               {tr(group.label)}
             </h2>
             <div className="grid gap-3 sm:grid-cols-2">
-              {group.items.map((item) => (
+              {group.items.map(item => (
                 <DashboardCard
                   key={item.key}
                   item={item}
@@ -267,7 +352,7 @@ function DashboardCard({
   const loaded = count !== undefined;
   const formatted = useMemo(
     () => (loaded ? count.toLocaleString() : ""),
-    [loaded, count],
+    [loaded, count]
   );
 
   return (
@@ -286,20 +371,22 @@ function DashboardCard({
           <h3 className="truncate text-[14.5px] font-medium leading-tight tracking-tight text-[var(--foreground)]">
             {tr(item.title)}
           </h3>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            {loaded ? (
-              <>
-                <span className="text-[20px] font-semibold leading-none tabular-nums text-[var(--foreground)]">
-                  {formatted}
-                </span>
-                <span className="text-[12px] text-[var(--muted-foreground)]">
-                  {tr(item.unit)}
-                </span>
-              </>
-            ) : (
-              <span className="my-[3px] h-3.5 w-12 animate-pulse rounded bg-[var(--muted)]" />
-            )}
-          </div>
+          {item.unit ? (
+            <div className="mt-1 flex items-baseline gap-1.5">
+              {loaded ? (
+                <>
+                  <span className="text-[20px] font-semibold leading-none tabular-nums text-[var(--foreground)]">
+                    {formatted}
+                  </span>
+                  <span className="text-[12px] text-[var(--muted-foreground)]">
+                    {tr(item.unit)}
+                  </span>
+                </>
+              ) : (
+                <span className="my-[3px] h-3.5 w-12 animate-pulse rounded bg-[var(--muted)]" />
+              )}
+            </div>
+          ) : null}
         </div>
         <ArrowUpRight
           size={16}
@@ -309,6 +396,12 @@ function DashboardCard({
       <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
         {tr(item.blurb)}
       </p>
+      {item.credit ? (
+        <span className="mt-2.5 inline-flex items-center gap-1 self-start text-[11px] leading-none text-[var(--muted-foreground)] opacity-60">
+          <Github size={11} strokeWidth={1.8} aria-hidden />
+          {item.credit}
+        </span>
+      ) : null}
     </Link>
   );
 }

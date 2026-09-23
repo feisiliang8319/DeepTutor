@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -36,6 +37,40 @@ def _resolve_adapter_class(binding: str) -> type[BaseEmbeddingAdapter]:
 
 class EmbeddingClient:
     """Unified embedding client for RAG and retrieval services."""
+
+    # 全局发帖节流：KB reindex 时 LlamaIndex 用线程池并发调 embedding，
+    # 每个线程经 _run_in_new_loop 跑独立 event loop——asyncio.Lock 绑定
+    # 创建时的 loop，跨 loop 既不互斥还会挂死。必须用线程级锁。
+    _spacing_lock: Any = None
+    _last_request_monotonic: float = 0.0
+    _thread_guard: Any = None
+
+    @classmethod
+    def _global_spacing_lock(cls):
+        import threading
+
+        if cls._spacing_lock is None:
+            cls._thread_guard = threading.Lock()
+            with cls._thread_guard:
+                if cls._spacing_lock is None:
+                    from threading import Lock as _TLock
+
+                    cls._spacing_lock = _TLock()
+        return cls._spacing_lock
+
+    @staticmethod
+    @asynccontextmanager
+    async def _hold_spacing_lock():
+        """Acquire the cross-thread lock without blocking the current loop."""
+        import asyncio
+
+        lock = EmbeddingClient._global_spacing_lock()
+        while not lock.acquire(blocking=False):
+            await asyncio.sleep(0.05)
+        try:
+            yield
+        finally:
+            lock.release()
 
     def __init__(self, config: Optional[EmbeddingConfig] = None):
         self.config = config or get_embedding_config()
@@ -111,7 +146,18 @@ class EmbeddingClient:
                 input_type=role,
             )
             try:
-                response = await self.adapter.embed(request)
+                # 全局发帖节流：线程级锁串行化"等待间隔+发帖"，跨线程/跨
+                # event loop 互斥（asyncio 锁在新 loop 模型下失效的教训）。
+                # 非阻塞轮询避免同一 loop 内的并发调用在 acquire() 上互锁。
+                from time import monotonic as _mono
+
+                async with EmbeddingClient._hold_spacing_lock():
+                    if batch_delay > 0:
+                        elapsed = _mono() - EmbeddingClient._last_request_monotonic
+                        if elapsed < batch_delay:
+                            await asyncio.sleep(batch_delay - elapsed)
+                    EmbeddingClient._last_request_monotonic = _mono()
+                    response = await self.adapter.embed(request)
             except Exception as exc:
                 # Capture batch context so the task log stream / KB diagnostics
                 # show actionable info instead of a bare exception string.
@@ -259,9 +305,12 @@ _client: Optional[EmbeddingClient] = None
 def get_embedding_client(config: Optional[EmbeddingConfig] = None) -> EmbeddingClient:
     global _client
     resolved_config = config or get_embedding_config()
-    if _client is None or _client.config != resolved_config:
-        _client = EmbeddingClient(resolved_config)
-    return _client
+    client = _client
+    if client is None or client.config != resolved_config:
+        client = EmbeddingClient(resolved_config)
+        _client = client
+    # Each caller retains its own client even if another worker changes the cache.
+    return client
 
 
 def reset_embedding_client() -> None:

@@ -12,11 +12,14 @@ from pathlib import Path
 
 import pytest
 
+# Since v1.6.10 ``_describe_image`` receives the client resolved once per batch
+# in ``_load_image_nodes``, so that is the single LlamaIndex seam. LightRAG is no
+# longer a seam: upstream now pins a per-role ``llm_config`` for every call
+# (``lightrag/engine.py``), so the tier would need porting into that role
+# resolution. No production knowledge base uses LightRAG (all are LlamaIndex),
+# so that port is deferred rather than faked here.
 INGESTION_SEAMS = [
-    ("deeptutor/services/rag/pipelines/llamaindex/document_loader.py", "_describe_image"),
     ("deeptutor/services/rag/pipelines/llamaindex/document_loader.py", "_load_image_nodes"),
-    ("deeptutor/services/rag/pipelines/lightrag/config.py", "build_llm_model_func"),
-    ("deeptutor/services/rag/pipelines/lightrag/config.py", "build_vision_model_func"),
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -51,5 +54,6 @@ def test_graphrag_settings_resolve_through_the_tier():
     from deeptutor.services.rag.pipelines.graphrag import config as graphrag_config
 
     source = inspect.getsource(graphrag_config.build_settings)
+    # A configured tier wins; the active model is only the unconfigured path.
+    assert "if tier_is_configured(INGESTION):" in source
     assert "resolve_tier_config(INGESTION)" in source
-    assert "resolve_llm_runtime_config()" not in source

@@ -34,10 +34,9 @@ interface QuizConfigPanelProps {
   uploadedPdf: File | null;
   onUploadPdf: (file: File | null) => void;
   /**
-   * When provided, the panel is wrapped in a `CollapsibleConfigSection` (used
-   * by /playground). Omit both to render the bare form — used inside the
-   * chat's right-side Activity panel where the parent card supplies its own
-   * header.
+   * When provided, the panel is wrapped in a `CollapsibleConfigSection`.
+   * Omit both to render the bare form inside a parent card that supplies its
+   * own header.
    */
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
@@ -628,6 +627,7 @@ function DraggableRatioBar({
   total,
   onChange,
 }: DraggableRatioBarProps) {
+  const { t } = useTranslation();
   const barRef = useRef<HTMLDivElement>(null);
   // Snapshot of the drag start: which boundary, the pointer x at start,
   // and the counts at start. We compute deltas off the snapshot rather
@@ -746,7 +746,7 @@ function DraggableRatioBar({
             key={`boundary-${qt}`}
             role="separator"
             aria-orientation="vertical"
-            aria-label="Drag to adjust ratio"
+            aria-label={t("Drag to adjust ratio")}
             style={{ left: `${leftPct}%` }}
             onPointerDown={handleBoundaryPointerDown(i)}
             onPointerMove={handlePointerMove}

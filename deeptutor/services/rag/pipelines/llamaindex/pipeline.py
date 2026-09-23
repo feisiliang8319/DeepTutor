@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import copy_context
 import json
 import logging
 from pathlib import Path
+import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional
 
@@ -21,7 +23,7 @@ from deeptutor.services.rag.index_versioning import (
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
 from . import storage
-from .config import default_top_k
+from .config import default_top_k, should_show_progress
 from .document_loader import LlamaIndexDocumentLoader
 from .embedding_adapter import (
     configure_llamaindex_settings,
@@ -32,7 +34,78 @@ from .errors import search_error_result
 
 DEFAULT_KB_BASE_DIR = str(get_runtime_data_root() / "knowledge_bases")
 
+# How long an indexing step may run without reporting any progress before it
+# is treated as stalled (see _run_with_stall_guard).
+_INDEX_STALL_TIMEOUT_SECONDS = 600.0
+# How often the stall guard checks the progress heartbeat.
+_INDEX_STALL_POLL_SECONDS = 5.0
+
 SignatureProvider = Callable[[], EmbeddingSignature | None]
+
+
+class IndexingStallError(RuntimeError):
+    """Raised when an indexing operation makes no progress for too long."""
+
+
+async def _run_with_stall_guard(
+    fn: Callable[[], Any],
+    *,
+    progress_callback: Optional[Callable[..., Any]] = None,
+    stall_timeout: Optional[float] = None,
+) -> Any:
+    """Run a synchronous indexing step in the executor, failing if it stalls.
+
+    Indexing steps (chunking + embedding) run in a worker thread via
+    ``run_in_executor``. A provider that accepts a request but never
+    completes it (e.g. a blackholed keep-alive connection) can block that
+    thread indefinitely: per-request HTTP timeouts only bound a single
+    attempt, and provider retries extend the wait far beyond any reasonable
+    budget. Instead of hanging forever, watch the embedding progress
+    heartbeat and fail with a clear error once no progress has been reported
+    for ``stall_timeout`` seconds.
+
+    The sync function keeps running in its thread after a stall is raised —
+    Python cannot interrupt arbitrary synchronous code — but the API call
+    fails fast with an actionable message instead of waiting forever.
+
+    Bound knowledge-base operations own an embedding adapter in their context,
+    so concurrent jobs keep independent progress callbacks. Re-arming also
+    supports legacy callers that still use LlamaIndex's global Settings.
+    """
+    if stall_timeout is None:
+        stall_timeout = _INDEX_STALL_TIMEOUT_SECONDS
+
+    last_progress = {"at": time.monotonic()}
+
+    def _heartbeat(*args: Any, **kwargs: Any) -> None:
+        last_progress["at"] = time.monotonic()
+        if progress_callback is not None:
+            progress_callback(*args, **kwargs)
+
+    set_progress_callback(_heartbeat)
+    future = asyncio.get_running_loop().run_in_executor(None, copy_context().run, fn)
+
+    def _consume_terminal_exception(fut: "asyncio.Future[Any]") -> None:
+        # The stalled thread may finish after we raise; retrieve its exception
+        # so it is not reported as "exception was never retrieved".
+        if not fut.cancelled():
+            fut.exception()
+
+    while True:
+        done, _ = await asyncio.wait({future}, timeout=_INDEX_STALL_POLL_SECONDS)
+        if done:
+            return future.result()
+        # Reclaim the shared callback slot in case a concurrent job took it.
+        set_progress_callback(_heartbeat)
+        stalled_for = time.monotonic() - last_progress["at"]
+        if stalled_for > stall_timeout:
+            future.add_done_callback(_consume_terminal_exception)
+            raise IndexingStallError(
+                f"Indexing made no progress for {stalled_for:.0f}s while "
+                "embedding documents. The embedding provider may be accepting "
+                "requests without completing them; check the embedding "
+                "endpoint and retry."
+            )
 
 
 class LlamaIndexPipeline:
@@ -49,7 +122,6 @@ class LlamaIndexPipeline:
         self.kb_base_dir = kb_base_dir or DEFAULT_KB_BASE_DIR
         self._signature_provider = signature_provider or signature_from_embedding_config
         self.document_loader = document_loader or LlamaIndexDocumentLoader(self.logger)
-        self._configure_settings()
 
     def _configure_settings(self) -> None:
         configure_llamaindex_settings(self.logger)
@@ -74,6 +146,7 @@ class LlamaIndexPipeline:
 
     async def initialize(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         progress_callback = kwargs.get("progress_callback")
+        image_progress_callback = kwargs.get("image_progress_callback")
         self._configure_settings()
 
         self.logger.info(
@@ -86,7 +159,9 @@ class LlamaIndexPipeline:
 
         try:
             await self._verify_embedding_connectivity()
-            documents = await self.document_loader.load(file_paths)
+            documents = await self.document_loader.load(
+                file_paths, image_progress_callback=image_progress_callback
+            )
             if not documents:
                 self.logger.error("No valid documents found")
                 return False
@@ -96,13 +171,11 @@ class LlamaIndexPipeline:
                 f"(chunking + embedding)..."
             )
 
-            if progress_callback:
-                set_progress_callback(progress_callback)
-
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: storage.create_index(documents, storage_dir, show_progress=True),
+            await _run_with_stall_guard(
+                lambda: storage.create_index(
+                    documents, storage_dir, show_progress=should_show_progress()
+                ),
+                progress_callback=progress_callback,
             )
 
             self.logger.info(f"Index persisted to {storage_dir}")
@@ -142,7 +215,7 @@ class LlamaIndexPipeline:
             return {
                 "query": query,
                 "answer": (
-                    "This knowledge base has no index for the active embedding "
+                    "This knowledge base has no index for its selected embedding "
                     "model. Re-index it (or switch back to a previously-used "
                     "embedding model) before querying."
                 ),
@@ -163,6 +236,7 @@ class LlamaIndexPipeline:
             scope_kwargs = {"standard_code": standard_code} if standard_code else {}
             nodes = await loop.run_in_executor(
                 None,
+                copy_context().run,
                 lambda: storage.retrieve_nodes(storage_dir, query, top_k=top_k, **scope_kwargs),
             )
 
@@ -334,6 +408,7 @@ class LlamaIndexPipeline:
 
     async def add_documents(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         progress_callback = kwargs.get("progress_callback")
+        image_progress_callback = kwargs.get("image_progress_callback")
         self._configure_settings()
 
         self.logger.info(f"Adding {len(file_paths)} documents to KB '{kb_name}' using LlamaIndex")
@@ -344,23 +419,21 @@ class LlamaIndexPipeline:
 
         try:
             await self._verify_embedding_connectivity()
-            if progress_callback:
-                set_progress_callback(progress_callback)
 
-            documents = await self.document_loader.load(file_paths)
+            documents = await self.document_loader.load(
+                file_paths, image_progress_callback=image_progress_callback
+            )
             if not documents:
                 self.logger.warning("No valid documents to add")
                 return False
 
-            loop = asyncio.get_running_loop()
-
             if plan.existing_storage is not None:
                 self.logger.info(f"Loading existing index from {plan.existing_storage}...")
-                num_added = await loop.run_in_executor(
-                    None,
+                num_added = await _run_with_stall_guard(
                     lambda: storage.insert_documents(
                         plan.existing_storage, plan.storage_dir, documents
                     ),
+                    progress_callback=progress_callback,
                 )
                 self.logger.info(f"Added {num_added} documents to existing index")
                 if signature is not None and plan.storage_dir != plan.existing_storage:
@@ -368,9 +441,11 @@ class LlamaIndexPipeline:
             else:
                 self.logger.info(f"Creating new index with {len(documents)} documents...")
                 plan.storage_dir.mkdir(parents=True, exist_ok=True)
-                num_added = await loop.run_in_executor(
-                    None,
-                    lambda: storage.create_index(documents, plan.storage_dir, show_progress=True),
+                num_added = await _run_with_stall_guard(
+                    lambda: storage.create_index(
+                        documents, plan.storage_dir, show_progress=should_show_progress()
+                    ),
+                    progress_callback=progress_callback,
                 )
                 self.logger.info(f"Created new index with {num_added} documents")
                 if signature is not None:

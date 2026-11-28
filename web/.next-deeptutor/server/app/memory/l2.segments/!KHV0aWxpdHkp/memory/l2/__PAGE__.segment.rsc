@@ -1,9 +1,9 @@
 1:"$Sreact.fragment"
-2:I[347257,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js"],"ClientPageRoot"]
-3:I[916624,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js","/_next/static/chunks/0uba0fxbt07-q.js","/_next/static/chunks/0jm-4g5nd1o8j.js","/_next/static/chunks/14-oe0f1w5x8c.js","/_next/static/chunks/0v5lba30j~142.js"],"default"]
-6:I[897367,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js"],"OutletBoundary"]
+2:I[61304,[],"ClientPageRoot"]
+3:I[854,["9114","static/chunks/9114-662a50985aeadc97.js","8500","static/chunks/8500-f62a38ff68ab7f42.js","7043","static/chunks/7043-bb18fe9273cfc5eb.js","4879","static/chunks/4879-405f2fb9e5da7020.js","5695","static/chunks/app/(utility)/memory/l2/page-78ef7b8ee9b125dd.js"],"default"]
+6:I[90484,[],"OutletBoundary"]
 7:"$Sreact.suspense"
-0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"Component":"$3","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@4","$@5"]}}],[["$","script","script-0",{"src":"/_next/static/chunks/14-oe0f1w5x8c.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/0v5lba30j~142.js","async":true}]],["$","$L6",null,{"children":["$","$7",null,{"name":"Next.MetadataOutlet","children":"$@8"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"gYOA1IXkc9_3nYS3y9KDp"}
+0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"Component":"$3","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@4","$@5"]}}],null,["$","$L6",null,{"children":["$","$7",null,{"name":"Next.MetadataOutlet","children":"$@8"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"VrZPIgCD6P9E9I6bkdznR"}
 4:{}
 5:"$0:rsc:props:children:0:props:serverProvidedParams:params"
 8:null

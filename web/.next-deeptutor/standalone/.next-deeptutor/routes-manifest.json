@@ -18,7 +18,13 @@
   "onMatchHeaders": [],
   "rewrites": {
     "beforeFiles": [],
-    "afterFiles": [],
+    "afterFiles": [
+      {
+        "source": "/api/edu/:path*",
+        "destination": "http://127.0.0.1:8025/api/edu/:path*",
+        "regex": "^/api/edu(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$"
+      }
+    ],
     "fallback": []
   },
   "dynamicRoutes": [
@@ -83,6 +89,42 @@
       "namedRegex": "^/_not\\-found(?:/)?$"
     },
     {
+      "page": "/admin",
+      "regex": "^/admin(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin(?:/)?$"
+    },
+    {
+      "page": "/admin/material-intelligence",
+      "regex": "^/admin/material\\-intelligence(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/material\\-intelligence(?:/)?$"
+    },
+    {
+      "page": "/admin/materials",
+      "regex": "^/admin/materials(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/materials(?:/)?$"
+    },
+    {
+      "page": "/admin/memory",
+      "regex": "^/admin/memory(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/memory(?:/)?$"
+    },
+    {
+      "page": "/admin/teaching",
+      "regex": "^/admin/teaching(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/teaching(?:/)?$"
+    },
+    {
+      "page": "/admin/teaching/assessments",
+      "regex": "^/admin/teaching/assessments(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/teaching/assessments(?:/)?$"
+    },
+    {
       "page": "/admin/users",
       "regex": "^/admin/users(?:/)?$",
       "routeKeys": {},
@@ -105,6 +147,12 @@
       "regex": "^/co\\-writer(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/co\\-writer(?:/)?$"
+    },
+    {
+      "page": "/courses",
+      "regex": "^/courses(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/courses(?:/)?$"
     },
     {
       "page": "/knowledge",
@@ -161,6 +209,24 @@
       "namedRegex": "^/notebook(?:/)?$"
     },
     {
+      "page": "/parent",
+      "regex": "^/parent(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/parent(?:/)?$"
+    },
+    {
+      "page": "/parent/materials",
+      "regex": "^/parent/materials(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/parent/materials(?:/)?$"
+    },
+    {
+      "page": "/parent/students",
+      "regex": "^/parent/students(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/parent/students(?:/)?$"
+    },
+    {
       "page": "/partners",
       "regex": "^/partners(?:/)?$",
       "routeKeys": {},
@@ -179,10 +245,28 @@
       "namedRegex": "^/playground(?:/)?$"
     },
     {
+      "page": "/practice",
+      "regex": "^/practice(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/practice(?:/)?$"
+    },
+    {
       "page": "/profile",
       "regex": "^/profile(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/profile(?:/)?$"
+    },
+    {
+      "page": "/quiz",
+      "regex": "^/quiz(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/quiz(?:/)?$"
+    },
+    {
+      "page": "/quiz/formal",
+      "regex": "^/quiz/formal(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/quiz/formal(?:/)?$"
     },
     {
       "page": "/register",

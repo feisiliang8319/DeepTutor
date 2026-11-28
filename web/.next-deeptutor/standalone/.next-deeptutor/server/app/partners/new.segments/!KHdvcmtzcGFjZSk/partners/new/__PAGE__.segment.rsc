@@ -1,9 +1,9 @@
 1:"$Sreact.fragment"
-2:I[347257,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js"],"ClientPageRoot"]
-3:I[955876,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js","/_next/static/chunks/0e4wkvzn.deyd.js","/_next/static/chunks/0uba0fxbt07-q.js","/_next/static/chunks/0t10s-q3-ptfk.js","/_next/static/chunks/08dd2ff5l7p68.js","/_next/static/chunks/14w6ubn5pqdco.js","/_next/static/chunks/0iz80v~vs38qx.js"],"default"]
-6:I[897367,["/_next/static/chunks/01yegtl3_b2g_.js","/_next/static/chunks/04d401-~5u4ud.js","/_next/static/chunks/0i.l9589uvx0j.js","/_next/static/chunks/0250m0mwnjbrh.js"],"OutletBoundary"]
+2:I[61304,[],"ClientPageRoot"]
+3:I[49488,["9114","static/chunks/9114-662a50985aeadc97.js","8500","static/chunks/8500-f62a38ff68ab7f42.js","3618","static/chunks/3618-8a7e968ac950cdc5.js","8579","static/chunks/8579-d8de1eb372666c69.js","2010","static/chunks/2010-34083de744408c37.js","9797","static/chunks/9797-3bb0d0e059221815.js","7509","static/chunks/7509-7b21f93943fdca66.js","2741","static/chunks/2741-e04a64d18bf91e7a.js","3536","static/chunks/app/(workspace)/partners/new/page-c66ad9b9fd396127.js"],"default"]
+6:I[90484,[],"OutletBoundary"]
 7:"$Sreact.suspense"
-0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"Component":"$3","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@4","$@5"]}}],[["$","script","script-0",{"src":"/_next/static/chunks/08dd2ff5l7p68.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/14w6ubn5pqdco.js","async":true}],["$","script","script-2",{"src":"/_next/static/chunks/0iz80v~vs38qx.js","async":true}]],["$","$L6",null,{"children":["$","$7",null,{"name":"Next.MetadataOutlet","children":"$@8"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"gYOA1IXkc9_3nYS3y9KDp"}
+0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"Component":"$3","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@4","$@5"]}}],null,["$","$L6",null,{"children":["$","$7",null,{"name":"Next.MetadataOutlet","children":"$@8"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"VrZPIgCD6P9E9I6bkdznR"}
 4:{}
 5:"$0:rsc:props:children:0:props:serverProvidedParams:params"
 8:null

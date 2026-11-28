@@ -10,15 +10,24 @@ export interface AuthStatusState {
   authenticated: boolean;
   /** Whether the authenticated user is an admin. */
   isAdmin: boolean;
+  role: string;
+  productMode: "legacy" | "teaching";
+  password_change_required: boolean;
   /** True until the first status fetch resolves. */
   loading: boolean;
+  /** Unavailable status is never treated as disabled authentication. */
+  error: boolean;
 }
 
 const INITIAL: AuthStatusState = {
   enabled: false,
   authenticated: false,
   isAdmin: false,
+  role: "",
+  productMode: "legacy",
+  password_change_required: false,
   loading: true,
+  error: false,
 };
 
 /**
@@ -44,7 +53,11 @@ function loadAuthStatus(): Promise<AuthStatusState> {
         enabled: Boolean(status?.enabled),
         authenticated: Boolean(status?.authenticated),
         isAdmin: status?.role === "admin",
+        role: status?.role || "",
+        productMode: status?.product_mode === "teaching" ? "teaching" as const : "legacy" as const,
+        password_change_required: Boolean(status?.password_change_required),
         loading: false,
+        error: status === null,
       }))
       .finally(() => {
         inflight = null;

@@ -29,6 +29,7 @@ from .embedding_adapter import (
     verify_embedding_connectivity,
 )
 from .errors import search_error_result
+from .source_questions import FIGURES
 
 DEFAULT_KB_BASE_DIR = str(get_runtime_data_root() / "knowledge_bases")
 
@@ -243,9 +244,41 @@ class LlamaIndexPipeline:
     def _nodes_to_result(self, query: str, nodes: list[Any]) -> Dict[str, Any]:
         context_parts: list[str] = []
         sources: list[dict[str, Any]] = []
+        passages: list[dict[str, Any]] = []
         for i, node in enumerate(nodes):
-            context_parts.append(node.node.text)
             meta = node.node.metadata or {}
+            status = meta.get("curriculum_content_status")
+            prefix = "[Trial teaching material; pending human review]\n" if status == "trial_pending_review" else ""
+            if status == "incomplete_teacher_reference":
+                prefix += ("[Incomplete teacher reference: source response sections are unavailable in this retained text; "
+                           "figures and other teacher materials may also be missing. This passage is not a complete answer key or an approved assessment item.]\n")
+                prefix += f"Lesson: {meta.get('curriculum_lesson_key', '')}; unavailable response sections in this lesson: {meta.get('curriculum_teacher_response_gaps', '')}\n"
+            question_title = meta.get("source_question_title")
+            if not question_title and meta.get("scienceqa_qid"):
+                question_title = f"ScienceQA Q{meta['scienceqa_qid']}"
+            context_title = meta.get("source_context_title")
+            passage_title = meta.get("source_passage_title")
+            figure_value = meta.get("source_question_figures", meta.get("original_image_url", ""))
+            figure_urls = list(dict.fromkeys(
+                line for line in str(figure_value).splitlines() if FIGURES.fullmatch(line)
+            ))
+            if meta.get("content_review") == "unreviewed_source_reference":
+                prefix += "[Source reference; question and answer review pending]\n"
+                if context_title:
+                    prefix += f"Chapter context (not a numbered question): {context_title}\n"
+                if question_title:
+                    prefix += f"Question: {question_title}\n"
+                if meta.get("source_inference_status") == "withdrawn_pending_review":
+                    prefix += "[Original inference withdrawn: corrected background notes do not validate the original dataset answer.]\n"
+                if meta.get("source_review_hold"):
+                    prefix += "[SOURCE REVIEW HOLD; original answer not validated] " + str(meta["source_review_hold"]) + "\n"
+                if figure_urls:
+                    prefix += "Source diagram references; images have not been visually inspected in this text-only retrieval:\n" + "\n".join(figure_urls) + "\n"
+            if meta.get("content_review") == "unreviewed_primary_source_ocr":
+                prefix += "[Historical primary-source OCR; character accuracy, article boundaries and historical context review pending. Excerpts may mix newspaper columns; do not treat as verified textbook facts or join adjacent excerpts.]\n"
+                if passage_title:
+                    prefix += f"Passage: {passage_title}\nPublished: {meta.get('source_published', '')}\nOriginal page: {meta.get('source_page_url', '')}\n"
+            context_parts.append(prefix + node.node.text)
             sources.append(
                 {
                     "title": meta.get("file_name", meta.get("title", f"Document {i + 1}")),
@@ -257,9 +290,35 @@ class LlamaIndexPipeline:
                 }
             )
             lesson_key = meta.get("curriculum_lesson_key")
+            if meta.get("content_review") == "unreviewed_primary_source_ocr":
+                sources[-1]["content_status"] = "unreviewed_primary_source_ocr"
+                if passage_title:
+                    sources[-1].update(passage_title=passage_title,
+                        published=meta.get("source_published", ""),
+                        page_url=meta.get("source_page_url", ""),
+                        original_page_url=meta.get("source_original_page_url", ""))
+            if question_title:
+                sources[-1]["question_title"] = question_title
+                sources[-1]["content_status"] = meta.get("content_review", "unreviewed_source_reference")
+                sources[-1]["figure_urls"] = figure_urls
+                if meta.get("source_review_hold"):
+                    sources[-1]["answer_status"] = "on_hold"
+                    sources[-1]["source_issue"] = meta["source_review_hold"]
+                if meta.get("source_inference_status"):
+                    sources[-1]["inference_status"] = meta["source_inference_status"]
+            if context_title:
+                sources[-1]["context_title"] = context_title
+                sources[-1]["content_status"] = meta.get("content_review")
+                sources[-1]["figure_urls"] = figure_urls
             if lesson_key:
                 sources[-1]["lesson_key"] = lesson_key
                 sources[-1]["standards"] = meta.get("curriculum_standards", "")
+                if status:
+                    sources[-1]["content_status"] = status
+                    sources[-1]["lesson_url"] = meta.get("curriculum_lesson_url", "")
+                if status == "incomplete_teacher_reference":
+                    sources[-1]["teacher_response_gaps"] = meta.get("curriculum_teacher_response_gaps", 0)
+            passages.append({"text": prefix + node.node.text, "sources": [sources[-1]]})
 
         content = "\n\n".join(context_parts) if context_parts else ""
         return {
@@ -267,6 +326,7 @@ class LlamaIndexPipeline:
             "answer": content,
             "content": content,
             "sources": sources,
+            "passages": passages,
             "provider": "llamaindex",
         }
 
@@ -321,6 +381,8 @@ class LlamaIndexPipeline:
                 "lesson_key": (node.metadata or {}).get("curriculum_lesson_key", ""),
                 "standards": (node.metadata or {}).get("curriculum_standards", ""),
                 "source": (node.metadata or {}).get("file_name", ""),
+                "content_status": (node.metadata or {}).get("curriculum_content_status", ""),
+                "lesson_url": (node.metadata or {}).get("curriculum_lesson_url", ""),
                 "text": node.get_content() if hasattr(node, "get_content") else "",
             }
             for node in nodes

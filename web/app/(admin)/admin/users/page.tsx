@@ -1,4 +1,6 @@
 "use client";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
+import AccountManager from "@/components/teaching/AccountManager";
 
 import { Fragment, useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
@@ -43,7 +45,12 @@ function formatDate(iso: string, lang: Language): string {
   }
 }
 
-export default function AdminUsersPage() {
+export default function AdminUsersEntry() {
+  const auth=useAuthStatus();
+  if(auth.loading||auth.error)return null;
+  return auth.productMode === "teaching" ? <div className="h-full overflow-auto p-5 md:p-10"><div className="mx-auto max-w-5xl"><AccountManager/></div></div> : <AdminUsersPage/>;
+}
+function AdminUsersPage() {
   const router = useRouter();
   const { t, i18n } = useTranslation();
   const lang: Language = i18n.language?.startsWith("zh") ? "zh" : "en";
@@ -182,12 +189,12 @@ export default function AdminUsersPage() {
   const filteredUsers = filterUsersByQuery(users, query);
 
   return (
-    <div className="h-screen overflow-y-auto bg-[var(--background)] px-4 py-10 [scrollbar-gutter:stable]">
+    <div className="h-full overflow-y-auto bg-[var(--background)] px-4 py-10 [scrollbar-gutter:stable]">
       <div className="mx-auto max-w-3xl">
         {/* Header */}
         <div className="mb-8">
           <Link
-            href="/"
+            href="/admin"
             className="mb-4 inline-flex items-center gap-1.5 text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"
           >
             <ArrowLeft size={16} />

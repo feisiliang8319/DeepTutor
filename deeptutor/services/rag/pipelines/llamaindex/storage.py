@@ -23,6 +23,7 @@ from deeptutor.services.rag.index_versioning import (
 )
 
 from . import ingestion, retrievers, vector_store
+from .source_questions import AUTHORED_EXPLANATION, MATH_SOLUTION_SECTION
 
 logger = logging.getLogger(__name__)
 
@@ -405,9 +406,11 @@ def retrieve_nodes(
 ) -> list[Any]:
     """Retrieve for ``query``, optionally scoped to one curriculum standard.
 
-    Without a scope this is the original unfiltered path, byte for byte. With
-    one, candidates are over-fetched and then filtered on chunk metadata, since
-    the FAISS and BM25 backends accept no filters of their own.
+    An unambiguous source-question title at the start is an identity lookup.
+    Other queries are ranked normally and optionally filtered by curriculum.
+    Source-bound authored explanations and the first source math solution
+    accompany matching question chunks.
+    These lookup companions have no similarity score and can extend top_k.
     """
     storage_dir = Path(storage_dir)
     index = _cached_index(storage_dir)
@@ -425,17 +428,22 @@ def retrieve_nodes(
             curriculum_aware = True
             scope.update(sidecar.lessons_for_standard(standard_code))
 
+    if not scope and curriculum_aware:
+        return []
+
+    exact = _explicit_question_nodes(index, query, scope)
+    if exact is not None:
+        return _with_authored_explanations(index, exact, scope)
+
     if not scope:
-        if curriculum_aware:
-            return []
         retriever = retrievers.build_retriever(index, storage_dir, top_k=top_k)
-        return retriever.retrieve(query)
+        return _with_authored_explanations(index, retriever.retrieve(query), scope)
 
     candidates = max(top_k * _FILTER_OVERSAMPLE, _FILTER_MIN_CANDIDATES)
     retriever = retrievers.build_retriever(index, storage_dir, top_k=candidates)
     matched = [node for node in retriever.retrieve(query) if _lesson_key_of(node) in scope]
     if matched:
-        return matched[:top_k]
+        return _with_authored_explanations(index, matched[:top_k], scope)
 
     # The over-fetch window is a heuristic: content that genuinely teaches the
     # standard can rank below it and be filtered out, leaving nothing. Reporting
@@ -445,7 +453,110 @@ def retrieve_nodes(
     from llama_index.core.schema import NodeWithScore
 
     fallback = fetch_lesson_nodes(storage_dir, sorted(scope), limit=top_k)
-    return [NodeWithScore(node=node, score=None) for node in fallback]
+    return _with_authored_explanations(
+        index, [NodeWithScore(node=node, score=None) for node in fallback], scope
+    )
+
+
+def _question_identity(node: Any) -> tuple[str, str, str] | None:
+    """A question number alone is not unique across source documents."""
+    metadata = getattr(node, "metadata", {})
+    if metadata.get("content_review") != "unreviewed_source_reference":
+        return None
+    path = metadata.get("file_path")
+    record = metadata.get("stock_record_id")
+    if path and record:
+        return ("stock", str(path), str(record))
+    document = metadata.get("source_collection_document_id")
+    title = metadata.get("source_question_title")
+    if document and title:
+        return ("source", str(document), str(title))
+    return None
+
+
+_QUESTION_TITLE = re.compile(
+    r"(?<![\w-])([a-z][a-z-]*)\s*·\s*Q([1-9][0-9]*)(?!\w)", re.IGNORECASE
+)
+
+
+def _explicit_question_nodes(index: Any, query: str, scope: set[str]) -> list[Any] | None:
+    """Look up a leading source title; never infer identity from a bare number.
+
+    Similar stems can displace an explicitly named question after a correction
+    changes its embedding. The persisted source identity is stable across that
+    change. Return all its allowed chunks, with no fabricated similarity score.
+    Multiple requested titles or colliding source identities keep normal search.
+    """
+    text = query.lstrip()
+    match = _QUESTION_TITLE.match(text)
+    if match is None:
+        return None
+    requested = {(m[1].casefold(), m[2]) for m in _QUESTION_TITLE.finditer(text)}
+    if len(requested) != 1:
+        return None
+    key = next(iter(requested))
+    groups = getattr(index, "_deeptutor_explicit_questions", None)
+    if groups is None:
+        groups = {}
+        docs = getattr(getattr(index, "docstore", None), "docs", {})
+        for node in docs.values():
+            identity = _question_identity(node)
+            title = getattr(node, "metadata", {}).get("source_question_title")
+            title_match = _QUESTION_TITLE.fullmatch(title) if isinstance(title, str) else None
+            if identity is None or title_match is None:
+                continue
+            title_key = (title_match[1].casefold(), title_match[2])
+            groups.setdefault(title_key, {}).setdefault(identity, []).append(node)
+        index._deeptutor_explicit_questions = groups
+    identities = groups.get(key, {})
+    # Even a title shared by two source documents must not silently pick one.
+    if len(identities) != 1:
+        return None
+    nodes = next(iter(identities.values()))
+    if scope:
+        nodes = [node for node in nodes if _lesson_key_of(node) in scope]
+    if not nodes:
+        return None
+    from llama_index.core.schema import NodeWithScore
+
+    return [NodeWithScore(node=node, score=None) for node in nodes]
+
+
+def _with_authored_explanations(index: Any, ranked: list[Any], scope: set[str]) -> list[Any]:
+    """Return a retrieved question's rationale even when its stem ranks higher.
+
+    This is a source-identity lookup, not a fabricated semantic match. Only
+    labelled authored explanations and the first source math solution are added,
+    with the existing review notice. Only the first math solution is included;
+    alternative solutions remain available through ordinary retrieval.
+    The lookup lives on the cached index, so a refreshed index refreshes it too.
+    """
+    if not any(_question_identity(node) for node in ranked):
+        return ranked
+    groups = getattr(index, "_deeptutor_authored_explanations", None)
+    if groups is None:
+        groups = {}
+        docs = getattr(getattr(index, "docstore", None), "docs", {})
+        for node in docs.values():
+            identity = _question_identity(node)
+            if identity and (AUTHORED_EXPLANATION.search(node.text)
+                             or node.metadata.get('source_section')==MATH_SOLUTION_SECTION):
+                groups.setdefault(identity, []).append(node)
+        index._deeptutor_authored_explanations = groups
+    from llama_index.core.schema import NodeWithScore
+
+    seen = {node.node_id for node in ranked}
+    result = []
+    for node in ranked:
+        result.append(node)
+        identity = _question_identity(node)
+        companions = groups.get(identity, [])
+        for companion in companions:
+            if companion.node_id in seen or (scope and _lesson_key_of(companion) not in scope):
+                continue
+            result.append(NodeWithScore(node=companion, score=None))
+            seen.add(companion.node_id)
+    return result
 
 
 def delete_kb_dir(kb_dir: Path) -> bool:

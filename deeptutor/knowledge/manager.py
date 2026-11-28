@@ -165,7 +165,7 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
         if not provider_uses_embedding_versions(provider):
             kb_dir = (base_dir / kb_name) if base_dir is not None else None
             if kb_dir is not None:
-                versions = inspect_kb_versions(kb_dir, provider)
+                versions = inspect_kb_versions(kb_dir, provider, include_doc_count=False)
                 kb_entry["index_versions"] = versions
                 if has_ready_provider_index(kb_dir, provider):
                     mutated_local = False
@@ -186,7 +186,9 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
             matched_entry = find_matching_version(kb_dir, signature)
             matched = (
                 matched_entry is not None
-                and inspect_provider_version(matched_entry, DEFAULT_PROVIDER).ready
+                and inspect_provider_version(
+                    matched_entry, DEFAULT_PROVIDER, include_doc_count=False
+                ).ready
             )
 
         if matched:
@@ -202,7 +204,7 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
             # Refresh the surfaced version list either way so the UI sees
             # accurate state.
             if kb_dir is not None:
-                kb_entry["index_versions"] = inspect_kb_versions(kb_dir, provider)
+                kb_entry["index_versions"] = inspect_kb_versions(kb_dir, provider, include_doc_count=False)
             continue
 
         # No matching ready index version on disk.
@@ -212,7 +214,7 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
         versions = []
         has_ready_version = False
         if kb_dir is not None:
-            versions = inspect_kb_versions(kb_dir, provider)
+            versions = inspect_kb_versions(kb_dir, provider, include_doc_count=False)
             has_ready_version = any(bool(version.get("ready")) for version in versions)
             kb_entry["index_versions"] = versions
 
@@ -481,7 +483,7 @@ class KnowledgeBaseManager:
                 kb_dir = self.base_dir / name
                 if kb_dir.is_dir():
                     provider = normalize_provider_name(kb_config.get("rag_provider"))
-                    kb_config["index_versions"] = inspect_kb_versions(kb_dir, provider)
+                    kb_config["index_versions"] = inspect_kb_versions(kb_dir, provider, include_doc_count=False)
             except Exception:  # pragma: no cover - best-effort metadata
                 pass
 
@@ -1160,7 +1162,7 @@ class KnowledgeBaseManager:
         index_versions: list[dict[str, Any]] = []
         has_ready_provider = False
         if dir_exists:
-            index_versions = inspect_kb_versions(kb_dir, rag_provider)
+            index_versions = inspect_kb_versions(kb_dir, rag_provider, include_doc_count=False)
             has_ready_provider = any(bool(version.get("ready")) for version in index_versions)
         provider_error_summary = (
             provider_failure_summary(kb_dir, rag_provider) if dir_exists else ""

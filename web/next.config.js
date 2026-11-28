@@ -123,6 +123,9 @@ const nextConfig = {
   // multipart overhead headroom) so knowledge-base document uploads aren't
   // silently truncated when they pass through the proxy.
   experimental: {
+    // Local TTS can take more than 30s. Let its 60s provider timeout return
+    // an observable API error before the proxy closes the connection.
+    proxyTimeout: 65_000,
     proxyClientMaxBodySize: 210 * 1024 * 1024,
   },
 
@@ -143,7 +146,6 @@ const nextConfig = {
   // 客户端 RSC 导航拿到的是普通 HTML，路由器会把它当 404。
   async rewrites() {
     return [
-      { source: "/practice", destination: `${EDU_ORIGIN}/practice` },
       { source: "/api/edu/:path*", destination: `${EDU_ORIGIN}/api/edu/:path*` },
     ];
   },

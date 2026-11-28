@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import { login, fetchAuthStatus, checkIsFirstUser } from "@/lib/auth";
+import { accountDestination } from "@/lib/account-navigation";
 
 function LoginPageContent() {
   const { t } = useTranslation();
@@ -18,12 +19,14 @@ function LoginPageContent() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [teaching,setTeaching]=useState(false);
 
   useEffect(() => {
     // If already authenticated, skip login
     fetchAuthStatus().then((status) => {
+      setTeaching(status?.product_mode === "teaching");
       if (status?.authenticated) {
-        router.replace(next);
+        window.location.replace(accountDestination(status, next));
         return;
       }
       // No users registered yet — send straight to the registration page
@@ -41,7 +44,13 @@ function LoginPageContent() {
     const result = await login(username, password);
 
     if (result.ok) {
-      router.replace(next);
+      const status = await fetchAuthStatus();
+      if (!status?.authenticated) {
+        setError(t("Unable to verify your account. Please retry."));
+        setLoading(false);
+        return;
+      }
+      window.location.replace(accountDestination(status, next));
     } else {
       setError(result.error ?? t("Login failed"));
       setLoading(false);
@@ -140,7 +149,7 @@ function LoginPageContent() {
         </form>
       </div>
 
-      <p className="mt-6 text-center text-sm text-[var(--muted-foreground)]">
+      {teaching ? <p className="mt-6 text-center text-sm text-[var(--muted-foreground)]">{t("Your parent or administrator provides your account.")}</p> : <p className="mt-6 text-center text-sm text-[var(--muted-foreground)]">
         {t("Don't have an account?")}{" "}
         <Link
           href="/register"
@@ -148,7 +157,7 @@ function LoginPageContent() {
         >
           {t("Create one")}
         </Link>
-      </p>
+      </p>}
 
       <p className="mt-3 text-center text-xs text-[var(--muted-foreground)]">
         DeepTutor · Agent-Native Learning

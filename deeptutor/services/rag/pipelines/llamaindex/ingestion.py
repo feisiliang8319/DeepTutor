@@ -16,6 +16,8 @@ from llama_index.core.schema import BaseNode
 
 from ...curriculum.enricher import CurriculumLessonEnricher
 from . import vector_store
+from .source_questions import SourceQuestionEnricher
+from .source_passages import SourcePassageEnricher
 
 
 def build_ingestion_pipeline() -> IngestionPipeline:
@@ -32,6 +34,10 @@ def build_ingestion_pipeline() -> IngestionPipeline:
             # every chunk inherits its lesson's CCSS codes. No-op for corpora
             # without lesson markers.
             CurriculumLessonEnricher(),
+            # Preserve each stock question's answer and figure association on
+            # every normal upload/rebuild, not only one-off repair indexes.
+            SourceQuestionEnricher(),
+            SourcePassageEnricher(),
             SentenceSplitter(
                 chunk_size=Settings.chunk_size,
                 chunk_overlap=Settings.chunk_overlap,

@@ -136,3 +136,14 @@ Source extras (.[ extra ], defined in pyproject.toml):
 .[dev]            — Test / lint tooling
 .[all]            — Everything above
 ```
+
+## Studio storage and completed-data lifecycle
+
+User requirement, updated 2026-10-04:
+
+- On Studio, DeepTutor source, runtime environments, application data, durable content resources, logs and task working directories belong on `/Volumes/DeepTutor/DeepTutor-Studio/`. Model weights and model caches remain on Studio's internal disk. macOS service registration and the minimal volume-check bootstrap may remain local.
+- Completed processing must promote needed records, source assets and provenance into stable resource directories. Final records must not depend on obsolete snapshot or temporary staging paths. Preserve original content, source hashes, HOLD states and approval semantics.
+- Remove completed temporary caches, obsolete snapshots and backups promptly after checking durable-resource completeness, consumer references, active readers and exact cleanup scope. Do not accumulate full historical snapshots solely to keep an image or source reference working.
+- Preserve unique unfinished inputs and unresolved exceptions explicitly. A task is not closed merely because output was produced: report resource/reference validation and actual cleanup, or the concrete reason cleanup remains pending.
+- Every subsequent child-task contract must carry these storage and lifecycle constraints. The controller owns shared-state changes and actual cleanup; children act only within their assigned directories, report once and stop.
+

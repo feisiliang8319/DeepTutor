@@ -8,6 +8,7 @@ answer without knowing provider-specific filenames.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -36,7 +37,7 @@ class ProviderIndexProbe:
 
 
 def inspect_provider_index(
-    provider: str | None, storage_dir: str | Path | None
+    provider: str | None, storage_dir: str | Path | None, *, include_doc_count: bool = True
 ) -> ProviderIndexProbe:
     """Inspect one provider storage directory using real provider artifacts."""
     resolved = normalize_provider_name(provider)
@@ -49,10 +50,12 @@ def inspect_provider_index(
         return _inspect_graphrag(path)
     if resolved == LIGHTRAG_PROVIDER:
         return _inspect_lightrag(path)
-    return _inspect_llamaindex(path)
+    return _inspect_llamaindex(path, include_doc_count=include_doc_count)
 
 
-def inspect_provider_version(entry: dict[str, Any], provider: str | None) -> ProviderIndexProbe:
+def inspect_provider_version(
+    entry: dict[str, Any], provider: str | None, *, include_doc_count: bool = True
+) -> ProviderIndexProbe:
     """Inspect a version-list entry for ``provider``."""
     resolved = normalize_provider_name(provider)
     storage_path = entry.get("storage_path")
@@ -69,17 +72,21 @@ def inspect_provider_version(entry: dict[str, Any], provider: str | None) -> Pro
                 "provider_mismatch": True,
             },
         )
-    return inspect_provider_index(resolved, Path(str(storage_path)))
+    return inspect_provider_index(
+        resolved, Path(str(storage_path)), include_doc_count=include_doc_count
+    )
 
 
-def inspect_kb_versions(kb_dir: str | Path, provider: str | None) -> list[dict[str, Any]]:
-    """Return version entries annotated with provider-probe readiness."""
+def _iter_probed_versions(
+    kb_dir: str | Path, provider: str | None, *, include_doc_count: bool
+) -> Iterator[dict[str, Any]]:
     from deeptutor.services.rag.index_versioning import list_kb_versions
 
-    versions: list[dict[str, Any]] = []
     for entry in list_kb_versions(Path(kb_dir)):
         adjusted = dict(entry)
-        probe = inspect_provider_version(adjusted, provider)
+        probe = inspect_provider_version(
+            adjusted, provider, include_doc_count=include_doc_count
+        )
         adjusted["ready"] = probe.ready
         if probe.failure_summary:
             adjusted["failure_summary"] = probe.failure_summary
@@ -87,15 +94,21 @@ def inspect_kb_versions(kb_dir: str | Path, provider: str | None) -> list[dict[s
             adjusted["doc_count"] = probe.doc_count
         if probe.diagnostics:
             adjusted["probe_diagnostics"] = probe.diagnostics
-        versions.append(adjusted)
-    return versions
+        yield adjusted
+
+
+def inspect_kb_versions(
+    kb_dir: str | Path, provider: str | None, *, include_doc_count: bool = True
+) -> list[dict[str, Any]]:
+    """Annotate versions; lifecycle callers can omit expensive document counts."""
+    return list(_iter_probed_versions(kb_dir, provider, include_doc_count=include_doc_count))
 
 
 def latest_ready_provider_version(
-    kb_dir: str | Path, provider: str | None
+    kb_dir: str | Path, provider: str | None, *, include_doc_count: bool = True
 ) -> dict[str, Any] | None:
     """Return the newest provider-ready version, if any."""
-    for entry in inspect_kb_versions(kb_dir, provider):
+    for entry in _iter_probed_versions(kb_dir, provider, include_doc_count=include_doc_count):
         if entry.get("ready"):
             return entry
     return None
@@ -103,7 +116,7 @@ def latest_ready_provider_version(
 
 def has_ready_provider_index(kb_dir: str | Path, provider: str | None) -> bool:
     """Return whether ``kb_dir`` has a genuinely ready index for ``provider``."""
-    return latest_ready_provider_version(kb_dir, provider) is not None
+    return latest_ready_provider_version(kb_dir, provider, include_doc_count=False) is not None
 
 
 def provider_failure_summary(
@@ -114,7 +127,7 @@ def provider_failure_summary(
 ) -> str:
     """Return the first provider-specific failure summary under ``kb_dir``."""
     failures: list[str] = []
-    for entry in inspect_kb_versions(kb_dir, provider):
+    for entry in _iter_probed_versions(kb_dir, provider, include_doc_count=False):
         summary = str(entry.get("failure_summary") or "").strip()
         if summary:
             failures.append(summary)
@@ -123,7 +136,9 @@ def provider_failure_summary(
     return "; ".join(failures[:limit])
 
 
-def _inspect_llamaindex(storage_dir: Path) -> ProviderIndexProbe:
+def _inspect_llamaindex(
+    storage_dir: Path, *, include_doc_count: bool = True
+) -> ProviderIndexProbe:
     diagnostics: dict[str, Any] = {}
     if not storage_dir.is_dir():
         return ProviderIndexProbe(
@@ -152,7 +167,7 @@ def _inspect_llamaindex(storage_dir: Path) -> ProviderIndexProbe:
             str(storage_dir),
             False,
             "Missing LlamaIndex index_store.json.",
-            doc_count=_llamaindex_doc_count(docstore),
+            doc_count=_llamaindex_doc_count(docstore) if include_doc_count else None,
             diagnostics=diagnostics,
         )
 
@@ -160,7 +175,7 @@ def _inspect_llamaindex(storage_dir: Path) -> ProviderIndexProbe:
         DEFAULT_PROVIDER,
         str(storage_dir),
         True,
-        doc_count=_llamaindex_doc_count(docstore),
+        doc_count=_llamaindex_doc_count(docstore) if include_doc_count else None,
         diagnostics=diagnostics,
     )
 

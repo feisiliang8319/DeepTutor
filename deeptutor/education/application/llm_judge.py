@@ -29,7 +29,7 @@ the local oMLX server, so a child's work does not leave the machine.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
@@ -192,6 +192,7 @@ class LocalOpenAIJudge:
     # not impossible, and the difference between a real verdict and a
     # NEEDS_REVIEW nobody asked for is worth two seconds.
     empty_reply_retries: int = 1
+    api_key: str = field(default="", repr=False)
 
     def complete(self, system: str, user: str) -> str:
         for attempt in range(self.empty_reply_retries + 1):
@@ -214,6 +215,7 @@ class LocalOpenAIJudge:
                     "max_tokens": 300,
                 },
                 timeout=self.timeout_s,
+                **({"headers": {"Authorization": "Bearer " + self.api_key}} if self.api_key else {}),
             )
             response.raise_for_status()
             text = _reply_text(response.json())

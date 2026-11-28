@@ -1,0 +1,10 @@
+{
+  "feature": "course-taxonomy-languages-20261001",
+  "base_source_commit": "1e0e1ece590bb978fde6e357c9ed10b3c78ad6a6",
+  "patch_manifest_sha256": "3b5cb59f5aaa39ec52f59c5cee02ee834d374ebbf5649bcf44e998b285fa019b",
+  "locale_patch_sha256": "86c28186b4aa5f390432c1e13f0b259712b7aa416996cbe1482760cc1ff838d0",
+  "public_library_patch_sha256": "f52c607db8d4de664c1605e8dc6cfbb167114fa4c6d743dc0d8cedfa0becf887",
+  "public_library_discovery_sha256": "eb2cd21644d79de2b1200b78e040ee3427dd950c7b889e8cc2def28cddaccfd6",
+  "learning_loop_patch_sha256": "09254555ae45005be2da2e92555f4e980281906219930b3d669f0f886d421075",
+  "course_taxonomy_patch_sha256": "c5e2de784482236dd3a97384e1c3f943e69feb9a3b2855bb8496fea46aa29d69"
+}

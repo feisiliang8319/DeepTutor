@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import uuid
 
 import json_repair
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
 from deeptutor.services.llm.capabilities import disable_response_format_at_runtime
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
@@ -648,7 +648,14 @@ class OpenAICompatProvider(LLMProvider):
         msg = (
             f"Error: {body_text.strip()[:500]}" if body_text.strip() else f"Error calling LLM: {e}"
         )
-        return LLMResponse(content=msg, finish_reason="error")
+        code = getattr(e, "code", None)
+        if isinstance(e, APITimeoutError):
+            code = "timeout"
+        elif isinstance(e, APIConnectionError):
+            code = "connection_error"
+        return LLMResponse(content=msg, finish_reason="error",
+                           error_status=getattr(e, "status_code", None),
+                           error_code=code if isinstance(code, str) else None)
 
     # ------------------------------------------------------------------
     # Public API
